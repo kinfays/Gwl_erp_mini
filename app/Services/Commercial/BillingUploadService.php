@@ -1,0 +1,1208 @@
+<?php
+
+namespace App\Services\Commercial;
+
+use App\Jobs\Commercial\ProcessBillingUpload;
+use App\Models\AuditLog;
+use App\Models\ComUpload;
+use App\Models\Permission;
+use App\Models\User;
+use DateTimeInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+/**
+ * The Detailed Billing Report upload (docs/23-module-commercial.md section 4): stage -> analyze (queued) -> publish, plus
+ * void, discard and the retention purges. The ONLY writer of com_uploads, com_customer_months and the three fact tables, and
+ * analyze() is the ONLY place the rules of the file live (layout, one month, region, district names, reconciliation,
+ * duplicates, formulas, caps).
+ *
+ * Nothing here ever writes an account name or number into an audit row, a log line, a notice or a problem message: problems
+ * name the route (district + code), the field and the sheet row; audit rows hold ids, the period and counts.
+ */
+class BillingUploadService
+{
+    public const DISK = 'local';
+
+    public const FOLDER = 'com-uploads';
+
+    /** The columns read, by the header text of the file (read by NAME, never by position: the layout has spacer columns). */
+    public const HEADERS = [
+        'account_no' => 'Account #',
+        'meter_no' => 'Meter #',
+        'account_name' => 'Account Name',
+        'service_category' => 'Service Category',
+        'account_status' => 'Status',
+        'meter_status' => 'Meter Status',
+        'previous_reading' => 'Previous Reading',
+        'current_reading' => 'Current Reading',
+        'consume' => 'Consume',
+        'rate' => 'Rate',
+        'water_charge' => 'Water Charge',
+        'rural_water' => 'Rural Water (2%)',
+        'fire_fighting' => 'Fire Fighting (1%)',
+        'sewage' => 'Sewage (35%)',
+        'service_charge' => 'Service Charge',
+        'month_total' => 'Month Total',
+        'previous_balance' => 'Previous Balance',
+        'paid_this_month' => 'Paid This Month',
+        'prev_month_payment' => 'Prev Month Payment',
+        'offset_payment' => 'Offset Payment',
+        'adjusted' => 'Adjusted',
+        'balance_due' => 'Balance Due',
+        'bill_month' => 'Bill Month',
+        'last_read_date' => 'Last Read Date',
+        'last_act_date' => 'Last Act Date',
+        'last_pay_date' => 'Last Pay Date',
+        'bill_status' => 'Bill Status',
+    ];
+
+    /** Columns the module needs; the rest may be missing (a warning). */
+    public const REQUIRED = [
+        'account_no', 'account_name', 'service_category', 'account_status', 'meter_status', 'consume', 'water_charge',
+        'rural_water', 'fire_fighting', 'sewage', 'service_charge', 'month_total', 'previous_balance', 'paid_this_month',
+        'adjusted', 'balance_due', 'last_pay_date', 'bill_status',
+    ];
+
+    /** Month Total must equal the sum of these on every row. */
+    public const CHARGES = ['water_charge', 'rural_water', 'fire_fighting', 'sewage', 'service_charge'];
+
+    /** A route's subtotal row must equal the sum of its rows for these (and the customer count). */
+    public const SUBTOTAL_FIELDS = ['consume', 'month_total', 'paid_this_month', 'balance_due'];
+
+    public const TOLERANCE = '0.01';
+
+    /** Most problems listed (the count is always complete). */
+    public const MAX_LISTED = 200;
+
+    private const PROGRESS_EVERY = 2000;
+
+    public function __construct(
+        protected CommercialScope $scope,
+        protected DistrictResolver $resolver,
+        protected BillingFileReader $reader,
+    ) {}
+
+    // ================================================================== stage
+
+    /**
+     * Stores the file on the private disk (random name), creates the upload and queues the reading. Needs commercial.upload AND
+     * the regional-office reach; super_admin names the region (anyone else's pick is ignored: it is always their own region).
+     */
+    public function stage(User $actor, UploadedFile $file, int|string|null $regionId = null): ComUpload
+    {
+        abort_unless($this->scope->can($actor, 'commercial.upload'), 403, 'You do not have permission to upload the billing report.');
+        abort_unless($this->scope->writesForRegion($actor), 403, 'The monthly billing report is uploaded by the regional office.');
+
+        if ($this->scope->seesAll($actor)) {
+            if (! $regionId) {
+                throw ValidationException::withMessages(['region' => 'Choose the region this file is for.']);
+            }
+        } else {
+            $regionId = $this->scope->ownRegionId($actor);
+        }
+
+        $region = $this->scope->authorizeRegionWrite($actor, (int) $regionId);
+
+        $maxBytes = max(1, (int) config('gwl.commercial_upload_max_mb', 40)) * 1024 * 1024;
+
+        if (strtolower((string) $file->getClientOriginalExtension()) !== 'xlsx' || ! $this->looksLikeXlsx($file->getRealPath())) {
+            throw ValidationException::withMessages(['file' => 'Upload the Detailed Billing Report as an Excel .xlsx file.']);
+        }
+
+        if ($file->getSize() > $maxBytes) {
+            throw ValidationException::withMessages(['file' => 'The file is larger than '.config('gwl.commercial_upload_max_mb').' MB.']);
+        }
+
+        $hash = hash_file('sha256', $file->getRealPath());
+        $path = $file->storeAs(self::FOLDER, Str::random(40).'.xlsx', self::DISK);
+
+        $upload = ComUpload::query()->create([
+            'region_id' => $region->id,
+            'status' => ComUpload::QUEUED,
+            'original_name' => mb_substr(basename((string) $file->getClientOriginalName()), 0, 200),
+            'stored_path' => $path,
+            'file_size' => (int) $file->getSize(),
+            'file_hash' => $hash,
+            'uploaded_by_user_id' => $actor->id,
+            'progress_note' => 'Waiting to be read.',
+        ]);
+
+        AuditLog::record('commercial.upload', Permission::MODULE_COMMERCIAL, ComUpload::class, $upload->id, null, null, [
+            'region_id' => $region->id,
+            'file_bytes' => (int) $file->getSize(),
+        ]);
+
+        ProcessBillingUpload::dispatch($upload->id)->afterCommit();
+
+        return $upload;
+    }
+
+    // ================================================================== analyze (every rule of the file)
+
+    /**
+     * Reads the staged file (streamed), checks it and, when it adds up, stores the customer rows and the facts, leaving the
+     * upload `pending` with its checks and a preview. A file that does not add up is left `pending` with its blockers and no
+     * rows. A file that cannot be read at all ends `failed`. The staged file is deleted either way.
+     */
+    public function analyze(int $uploadId): void
+    {
+        $upload = ComUpload::query()->find($uploadId);
+
+        if (! $upload || ! in_array($upload->status, [ComUpload::QUEUED, ComUpload::PROCESSING], true)) {
+            return;
+        }
+
+        $upload->forceFill(['status' => ComUpload::PROCESSING, 'rows_read' => 0, 'progress_note' => 'Reading the file...'])->save();
+
+        try {
+            $this->read($upload);
+        } catch (Throwable $e) {
+            Log::warning('Commercial billing upload could not be read', ['upload_id' => $upload->id, 'error' => class_basename($e)]);
+            $this->purgeCustomerRows($upload->id);
+            DB::table('com_uploads')->where('id', $upload->id)->update([
+                'status' => ComUpload::FAILED,
+                'progress_note' => 'The file could not be read. Make sure it is the Detailed Billing Report saved as .xlsx, then upload it again.',
+                'processed_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } finally {
+            $this->deleteStagedFile($upload->fresh() ?? $upload);
+        }
+    }
+
+    protected function read(ComUpload $upload): void
+    {
+        $path = Storage::disk(self::DISK)->path((string) $upload->stored_path);
+        $maxRows = max(1, (int) config('gwl.commercial_upload_max_rows', 200000));
+
+        $s = new class
+        {
+            public array $blockers = [];
+
+            public int $blockerCount = 0;
+
+            public array $warnings = [];
+
+            public ?Carbon $period = null;
+
+            public bool $filterSeen = false;
+
+            public bool $fatal = false;
+
+            /** @var array<string, int> normalised header -> column index */
+            public array $columns = [];
+
+            /** @var array<string, array{0: int, 1: int}> field -> [first, last] column index */
+            public array $ranges = [];
+
+            public ?array $route = null;
+
+            /** @var array<string, int> account no -> first row */
+            public array $accounts = [];
+
+            /** @var array<string, array{district_id: int|null, message: string|null}> */
+            public array $districtNames = [];
+
+            public array $unmapped = [];
+
+            public array $routeKeys = [];
+
+            public array $routeFacts = [];
+
+            public array $categoryFacts = [];
+
+            public array $meterFacts = [];
+
+            public array $preview = [];
+
+            public array $buffer = [];
+
+            public int $customers = 0;
+
+            public int $sinceExtraTotal = 0;
+
+            public int $rows = 0;
+        };
+
+        foreach ($this->reader->rows($path) as $line) {
+            $s->rows++;
+
+            if ($s->rows > $maxRows) {
+                $this->block($s, null, 'rows', null, null, null, 'The file has more than '.number_format($maxRows).' rows. Upload one month of one region per file.');
+                $s->fatal = true;
+
+                break;
+            }
+
+            if ($s->rows % self::PROGRESS_EVERY === 0) {
+                DB::table('com_uploads')->where('id', $upload->id)->update([
+                    'rows_read' => $s->rows,
+                    'progress_note' => 'Reading the file: '.number_format($s->rows).' rows so far.',
+                    'updated_at' => now(),
+                ]);
+            }
+
+            $cells = array_filter($line['cells'], fn ($value) => $value !== null && $value !== '');
+
+            if ($line['formulas'] !== []) {
+                $this->block($s, $s->route['label'] ?? null, $this->fieldAt($s, $line['formulas'][0]) ?? 'cell', $line['row'], null, null,
+                    'Row '.$line['row'].' holds a formula. Upload the report exactly as the billing system exported it (values only).');
+
+                continue;
+            }
+
+            if ($cells === []) {
+                continue;
+            }
+
+            if (! $s->filterSeen) {
+                if ($this->readFilter($s, $upload, $cells, $line['row'])) {
+                    if ($s->fatal) {
+                        break;
+                    }
+                }
+
+                continue;
+            }
+
+            if ($this->isHeaderRow($cells)) {
+                $this->mapHeaders($s, $line['cells'], $line['row']);
+
+                if ($s->fatal) {
+                    break;
+                }
+
+                continue;
+            }
+
+            if (($count = $this->subtotalCount($cells)) !== null) {
+                $this->closeRoute($s, $line, $count);
+
+                continue;
+            }
+
+            if (($group = $this->groupRow($cells)) !== null) {
+                $this->openRoute($s, $upload, $group, $line['row']);
+
+                continue;
+            }
+
+            if ($s->columns !== [] && $this->isCustomerRow($s, $line['cells'])) {
+                $this->customerRow($s, $upload, $line);
+            }
+        }
+
+        if (! $s->filterSeen && ! $s->fatal) {
+            $this->block($s, null, 'filter', null, null, null, 'The "BILL PERIOD: ... REGION: ..." cell was not found. Upload the Detailed Billing Report as the billing system exported it.');
+        }
+
+        if ($s->route !== null && ! $s->route['closed']) {
+            $this->block($s, $s->route['label'], 'Customer Count', $s->route['row'], null, null, 'The route '.$s->route['label'].' has no "Customer Count" subtotal row.');
+        }
+
+        if ($s->customers === 0 && ! $s->fatal) {
+            $this->block($s, null, 'customers', null, null, null, 'No customer rows were found in the file.');
+        }
+
+        $sheet = $this->reader->sheetName();
+
+        if ($sheet !== null && $sheet !== BillingFileReader::EXPECTED_SHEET) {
+            $this->warn($s, 'The sheet is called "'.mb_substr($sheet, 0, 40).'" instead of "'.BillingFileReader::EXPECTED_SHEET.'". The first sheet was read.');
+        }
+
+        $same = ComUpload::query()
+            ->where('region_id', $upload->region_id)
+            ->where('file_hash', $upload->file_hash)
+            ->whereKeyNot($upload->id)
+            ->whereNotIn('status', [ComUpload::DISCARDED, ComUpload::FAILED])
+            ->latest('id')
+            ->first();
+
+        if ($same) {
+            $this->warn($s, 'This is the same file as upload #'.$same->id.($same->period_month ? ' ('.Period::label($same->period_month).')' : '').'.');
+        }
+
+        $this->finish($upload, $s);
+    }
+
+    /** The filter cell "BILL PERIOD: July-2026 - July-2026 / REGION: ACCRA WEST": one month, not in the future, this region. */
+    protected function readFilter(object $s, ComUpload $upload, array $cells, int $row): bool
+    {
+        $text = collect($cells)->filter(fn ($value) => is_string($value) && stripos($value, 'BILL PERIOD') !== false)->first();
+
+        if ($text === null) {
+            return false;
+        }
+
+        $s->filterSeen = true;
+
+        if (! preg_match('/BILL\s*PERIOD\s*:\s*([A-Za-z]+)[\s\-\/]+(\d{4})\s*-\s*([A-Za-z]+)[\s\-\/]+(\d{4})/i', $text, $m)) {
+            $this->block($s, null, 'BILL PERIOD', $row, null, null, 'The bill period in the file could not be read.');
+            $s->fatal = true;
+
+            return true;
+        }
+
+        try {
+            $start = Carbon::parse('1 '.$m[1].' '.$m[2])->startOfMonth();
+            $end = Carbon::parse('1 '.$m[3].' '.$m[4])->startOfMonth();
+        } catch (Throwable) {
+            $this->block($s, null, 'BILL PERIOD', $row, null, null, 'The bill period in the file could not be read.');
+            $s->fatal = true;
+
+            return true;
+        }
+
+        if (! $start->equalTo($end)) {
+            $this->block($s, null, 'BILL PERIOD', $row, Period::label($start), Period::label($end),
+                'The file covers more than one month ('.Period::label($start).' to '.Period::label($end).'). Export and upload each month on its own.');
+            $s->fatal = true;
+
+            return true;
+        }
+
+        if ($start->greaterThan(today()->startOfMonth())) {
+            $this->block($s, null, 'BILL PERIOD', $row, null, Period::label($start), 'The bill period '.Period::label($start).' is in the future.');
+            $s->fatal = true;
+
+            return true;
+        }
+
+        $s->period = Period::month($start);
+
+        $regionName = preg_match('/REGION\s*:\s*([^\r\n]+)/i', $text, $r) ? trim($r[1]) : null;
+        $region = $this->resolver->region($regionName);
+
+        if (! $region) {
+            $this->block($s, null, 'REGION', $row, null, mb_substr((string) $regionName, 0, 60),
+                $regionName ? 'The region "'.mb_substr($regionName, 0, 60).'" in the file does not match a region of the ERP.' : 'The region in the file could not be read.');
+            $s->fatal = true;
+
+            return true;
+        }
+
+        if ((int) $region->id !== (int) $upload->region_id) {
+            $this->block($s, null, 'REGION', $row, null, $region->region_name, 'This file is for '.$region->region_name.', not for the region you upload for. Each regional office uploads its own region.');
+            $s->fatal = true;
+        }
+
+        return true;
+    }
+
+    protected function isHeaderRow(array $cells): bool
+    {
+        $keys = array_map(fn ($value) => is_string($value) ? self::headerKey($value) : '', $cells);
+
+        return in_array(self::headerKey('Account #'), $keys, true) && in_array(self::headerKey('Account Name'), $keys, true);
+    }
+
+    protected function mapHeaders(object $s, array $cells, int $row): void
+    {
+        $byKey = [];
+
+        foreach (self::HEADERS as $field => $label) {
+            $byKey[self::headerKey($label)] = $field;
+        }
+
+        $columns = [];
+
+        foreach ($cells as $index => $value) {
+            if (is_string($value) && isset($byKey[self::headerKey($value)])) {
+                $columns[$byKey[self::headerKey($value)]] ??= (int) $index;
+            }
+        }
+
+        $missing = array_diff(self::REQUIRED, array_keys($columns));
+
+        if ($missing !== []) {
+            $this->block($s, null, 'headers', $row, null, null, 'These columns are missing from the header row: '.implode(', ', array_map(fn ($field) => self::HEADERS[$field], $missing)).'.');
+            $s->fatal = true;
+
+            return;
+        }
+
+        if ($s->columns === []) {
+            foreach (array_diff(array_keys(self::HEADERS), array_keys($columns)) as $field) {
+                $this->warn($s, 'The column "'.self::HEADERS[$field].'" is not in the file (it is not needed).');
+            }
+        }
+
+        // A value is read from its header's column or, when a merged cell shifts it, the next filled cell before the next header.
+        asort($columns);
+        $ordered = array_keys($columns);
+        $ranges = [];
+
+        foreach ($ordered as $i => $field) {
+            $next = isset($ordered[$i + 1]) ? $columns[$ordered[$i + 1]] - 1 : $columns[$field] + 3;
+            $ranges[$field] = [$columns[$field], $next];
+        }
+
+        $s->columns = $columns;
+        $s->ranges = $ranges;
+    }
+
+    /** "Customer Count: 1,089" anywhere in the row -> 1089. */
+    protected function subtotalCount(array $cells): ?int
+    {
+        foreach ($cells as $value) {
+            if (is_string($value) && preg_match('/CUSTOMER\s*COUNT\s*:\s*([\d,\s]+)/i', $value, $m)) {
+                return (int) preg_replace('/\D/', '', $m[1]);
+            }
+        }
+
+        return null;
+    }
+
+    /** "AMASAMAN 4601" (district name, a space, a 4-digit route code) alone in its row. */
+    protected function groupRow(array $cells): ?array
+    {
+        if (count($cells) !== 1) {
+            return null;
+        }
+
+        $value = reset($cells);
+
+        return is_string($value) && preg_match('/^(.*\S)\s+(\d{4})$/u', trim($value), $m) && preg_match('/[A-Za-z]/', $m[1])
+            ? ['district' => trim($m[1]), 'code' => $m[2]]
+            : null;
+    }
+
+    protected function openRoute(object $s, ComUpload $upload, array $group, int $row): void
+    {
+        if ($s->route !== null && ! $s->route['closed']) {
+            $this->block($s, $s->route['label'], 'Customer Count', $s->route['row'], null, null, 'The route '.$s->route['label'].' has no "Customer Count" subtotal row.');
+        }
+
+        $name = $group['district'];
+
+        if (! array_key_exists($name, $s->districtNames)) {
+            $found = $this->resolver->district((int) $upload->region_id, $name);
+            $s->districtNames[$name] = ['district_id' => $found['district']?->id, 'district_name' => $found['district']?->district_name, 'message' => $found['message']];
+
+            if (! $found['district']) {
+                $this->block($s, $name.' '.$group['code'], 'district', $row, null, mb_substr($name, 0, 60), $found['message']);
+            }
+        }
+
+        $label = $name.' '.$group['code'];
+        $s->route = [
+            'label' => $label,
+            'district_name' => $name,
+            'district_id' => $s->districtNames[$name]['district_id'],
+            'code' => $group['code'],
+            'row' => $row,
+            'closed' => false,
+            'count' => 0,
+            'sums' => array_fill_keys(self::SUBTOTAL_FIELDS, '0'),
+        ];
+    }
+
+    protected function closeRoute(object $s, array $line, int $count): void
+    {
+        $route = $s->route;
+
+        if ($route === null || $route['closed']) {
+            // A total row outside a route (a district or grand total): checked against the whole file or the rows since the
+            // previous such total. A difference is reported but does not block (the route subtotals are the binding check).
+            if ($count !== $s->customers && $count !== $s->sinceExtraTotal) {
+                $this->warn($s, 'Row '.$line['row'].' gives a customer count of '.number_format($count).', but '.number_format($s->customers).' customers were read.');
+            }
+
+            $s->sinceExtraTotal = 0;
+
+            return;
+        }
+
+        if ($count !== $route['count']) {
+            $this->block($s, $route['label'], 'Customer Count', $line['row'], number_format($count), number_format($route['count']),
+                'The route '.$route['label'].' says '.number_format($count).' customers but has '.number_format($route['count']).' rows.');
+        }
+
+        foreach (self::SUBTOTAL_FIELDS as $field) {
+            $raw = $this->value($s, $line['cells'], $field);
+
+            if ($raw === null || $raw === '') {
+                continue;
+            }
+
+            $printed = Decimal::of($raw);
+
+            if ($printed === null || ! Decimal::within($printed, $route['sums'][$field], self::TOLERANCE)) {
+                $this->block($s, $route['label'], self::HEADERS[$field], $line['row'],
+                    $printed === null ? (string) $raw : Decimal::format($printed, 2), Decimal::format($route['sums'][$field], 2),
+                    'The subtotal of '.self::HEADERS[$field].' of the route '.$route['label'].' does not equal the sum of its rows.');
+            }
+        }
+
+        $s->route['closed'] = true;
+    }
+
+    protected function isCustomerRow(object $s, array $cells): bool
+    {
+        $account = $this->accountNo($this->value($s, $cells, 'account_no'));
+
+        return $account !== null;
+    }
+
+    protected function customerRow(object $s, ComUpload $upload, array $line): void
+    {
+        $cells = $line['cells'];
+        $row = $line['row'];
+        $route = $s->route;
+        $s->customers++;
+        $s->sinceExtraTotal++;
+
+        if ($route === null || $route['closed']) {
+            $this->block($s, $route['label'] ?? null, 'route', $row, null, null, 'Row '.$row.' is a customer row outside a route (no "DISTRICT 1234" row before it).');
+
+            return;
+        }
+
+        $s->route['count']++;
+        $label = $route['label'];
+        $account = $this->accountNo($this->value($s, $cells, 'account_no'));
+
+        if (isset($s->accounts[$account])) {
+            $this->block($s, $label, self::HEADERS['account_no'], $row, null, null, 'Row '.$row.': this account number already appears on row '.$s->accounts[$account].'.');
+        } else {
+            $s->accounts[$account] = $row;
+        }
+
+        $name = trim((string) $this->value($s, $cells, 'account_name'));
+
+        if ($name === '') {
+            $this->block($s, $label, self::HEADERS['account_name'], $row, null, null, 'Row '.$row.': the account name is blank.');
+        }
+
+        // Exact decimals for the checks; pesewas / m3 for storage.
+        $exact = [];
+
+        foreach (array_merge(self::CHARGES, ['month_total', 'previous_balance', 'paid_this_month', 'adjusted', 'balance_due', 'consume']) as $field) {
+            $exact[$field] = Decimal::of($this->value($s, $cells, $field));
+
+            if ($exact[$field] === null) {
+                $this->block($s, $label, self::HEADERS[$field], $row, null, null, 'Row '.$row.': '.self::HEADERS[$field].' is not a number.');
+                $exact[$field] = '0';
+            }
+        }
+
+        $charges = '0';
+
+        foreach (self::CHARGES as $field) {
+            $charges = bcadd($charges, $exact[$field], 6);
+        }
+
+        if (! Decimal::within($charges, $exact['month_total'], self::TOLERANCE)) {
+            $this->block($s, $label, self::HEADERS['month_total'], $row, Decimal::format($charges, 2), Decimal::format($exact['month_total'], 2),
+                'Row '.$row.': Month Total is not the sum of the charge columns.');
+        }
+
+        foreach (self::SUBTOTAL_FIELDS as $field) {
+            $s->route['sums'][$field] = bcadd($s->route['sums'][$field], $exact[$field], 6);
+        }
+
+        $category = Vocabulary::category($this->value($s, $cells, 'service_category'));
+        $segment = Vocabulary::segmentOf($category);
+        $meter = Vocabulary::meterStatus($this->value($s, $cells, 'meter_status'));
+        $bill = Vocabulary::billStatus($this->value($s, $cells, 'bill_status'));
+        $status = mb_substr(trim((string) $this->value($s, $cells, 'account_status')), 0, 40) ?: null;
+        $disconnected = Vocabulary::isDisconnected($status);
+        $volume = Decimal::round($exact['consume'], 3);
+        $monthTotal = (int) Decimal::round(bcmul($exact['month_total'], '100', 6), 0);
+        $paid = (int) Decimal::round(bcmul($exact['paid_this_month'], '100', 6), 0);
+        $balance = (int) Decimal::round(bcmul($exact['balance_due'], '100', 6), 0);
+        $waterCharge = (int) Decimal::round(bcmul($exact['water_charge'], '100', 6), 0);
+
+        $districtId = $route['district_id'];
+        $districtName = $route['district_name'];
+
+        // The preview (shown before publishing) counts every row, mapped or not.
+        $p = &$s->preview[$districtName];
+        $p ??= ['district_id' => $districtId, 'name' => $districtId ? ($s->districtNames[$districtName]['district_name'] ?? $districtName) : $districtName, 'routes' => [], 'accounts' => 0, 'private_accounts' => 0, 'volume' => '0.000', 'billing' => 0, 'collection' => 0, 'private_volume' => '0.000', 'private_billing' => 0, 'private_collection' => 0];
+        $p['routes'][$route['code']] = true;
+        $p['accounts']++;
+        $p['volume'] = bcadd($p['volume'], $volume, 3);
+        $p['billing'] += $monthTotal;
+        $p['collection'] += $paid;
+
+        if ($segment === Vocabulary::PRIVATE) {
+            $p['private_accounts']++;
+            $p['private_volume'] = bcadd($p['private_volume'], $volume, 3);
+            $p['private_billing'] += $monthTotal;
+            $p['private_collection'] += $paid;
+        }
+
+        unset($p);
+        $s->routeKeys[$districtName.'|'.$route['code']] = true;
+
+        if ($districtId === null) {
+            return;
+        }
+
+        $figures = [
+            'billed' => $monthTotal > 0,
+            'volume' => $volume,
+            'water_charge' => $waterCharge,
+            'billing' => $monthTotal,
+            'collection' => $paid,
+            'balance' => $balance,
+            'unbilled' => Vocabulary::isUnbilled($bill),
+            'estimated' => Vocabulary::isEstimated($bill),
+            'faulty' => Vocabulary::isFaultyOrNoMeter($meter),
+            'disconnected' => $disconnected,
+        ];
+
+        $this->addFigures($s->routeFacts[$districtId.'|'.$route['code'].'|'.$segment], $figures, ['district_id' => $districtId, 'route_code' => $route['code'], 'segment' => $segment]);
+        $this->addFigures($s->categoryFacts[$districtId.'|'.$category], $figures, ['district_id' => $districtId, 'service_category' => $category, 'is_private' => $segment === Vocabulary::PRIVATE]);
+
+        $m = &$s->meterFacts[$districtId.'|'.$segment.'|'.$meter];
+        $m ??= ['district_id' => $districtId, 'segment' => $segment, 'meter_status' => $meter, 'accounts' => 0, 'estimated_count' => 0, 'billing' => 0, 'collection' => 0];
+        $m['accounts']++;
+        $m['estimated_count'] += $figures['estimated'] ? 1 : 0;
+        $m['billing'] += $monthTotal;
+        $m['collection'] += $paid;
+        unset($m);
+
+        // Customer rows are only worth writing while the file still adds up (a blocked upload keeps none).
+        if ($s->blockerCount > 0 || $s->period === null) {
+            return;
+        }
+
+        $s->buffer[] = [
+            'upload_id' => $upload->id,
+            'region_id' => $upload->region_id,
+            'period_month' => Period::db($s->period),
+            'district_id' => $districtId,
+            'route_code' => $route['code'],
+            'row_number' => $row,
+            'account_no' => $account,
+            'account_name' => mb_substr($name, 0, 200),
+            'meter_no' => $this->text($this->value($s, $cells, 'meter_no'), 40),
+            'service_category' => mb_substr($category, 0, 10),
+            'is_private' => $segment === Vocabulary::PRIVATE,
+            'account_status' => $status,
+            'is_disconnected' => $disconnected,
+            'meter_status' => $meter,
+            'bill_status' => $bill,
+            'previous_reading' => $this->reading($this->value($s, $cells, 'previous_reading')),
+            'current_reading' => $this->reading($this->value($s, $cells, 'current_reading')),
+            'consume' => $volume,
+            'month_total' => $monthTotal,
+            'previous_balance' => (int) Decimal::round(bcmul($exact['previous_balance'], '100', 6), 0),
+            'paid_this_month' => $paid,
+            'adjusted' => (int) Decimal::round(bcmul($exact['adjusted'], '100', 6), 0),
+            'balance_due' => $balance,
+            'last_read_date' => $this->date($s, $this->value($s, $cells, 'last_read_date')),
+            'last_pay_date' => $this->date($s, $this->value($s, $cells, 'last_pay_date')),
+        ];
+
+        if (count($s->buffer) >= $this->chunkSize()) {
+            $this->flush($s);
+        }
+    }
+
+    /** @param array<string, mixed>|null $bucket */
+    protected function addFigures(?array &$bucket, array $f, array $keys): void
+    {
+        $bucket ??= $keys + [
+            'accounts' => 0, 'billed_accounts' => 0, 'volume' => '0.000', 'water_charge' => 0, 'billing' => 0, 'collection' => 0,
+            'owed_balance' => 0, 'credit_balance' => 0, 'owing_accounts' => 0, 'unbilled_count' => 0, 'estimated_count' => 0,
+            'estimated_faulty_count' => 0, 'faulty_or_no_meter_count' => 0, 'disconnected_count' => 0,
+        ];
+
+        $bucket['accounts']++;
+        $bucket['billed_accounts'] += $f['billed'] ? 1 : 0;
+        $bucket['volume'] = bcadd($bucket['volume'], $f['volume'], 3);
+        $bucket['water_charge'] += $f['water_charge'];
+        $bucket['billing'] += $f['billing'];
+        $bucket['collection'] += $f['collection'];
+        // Arrears are balances above zero only; a negative balance is a credit and is never netted.
+        $bucket['owed_balance'] += max(0, $f['balance']);
+        $bucket['credit_balance'] += max(0, -$f['balance']);
+        $bucket['owing_accounts'] += $f['balance'] > 0 ? 1 : 0;
+        $bucket['unbilled_count'] += $f['unbilled'] ? 1 : 0;
+        $bucket['estimated_count'] += $f['estimated'] ? 1 : 0;
+        $bucket['estimated_faulty_count'] += $f['estimated'] && $f['faulty'] ? 1 : 0;
+        $bucket['faulty_or_no_meter_count'] += $f['faulty'] ? 1 : 0;
+        $bucket['disconnected_count'] += $f['disconnected'] ? 1 : 0;
+    }
+
+    protected function flush(object $s): void
+    {
+        if ($s->buffer !== []) {
+            DB::table('com_customer_months')->insert($s->buffer);
+            $s->buffer = [];
+        }
+    }
+
+    protected function finish(ComUpload $upload, object $s): void
+    {
+        $blocked = $s->blockerCount > 0;
+
+        if ($blocked) {
+            $s->buffer = [];
+            $this->purgeCustomerRows($upload->id);
+        } else {
+            $this->flush($s);
+        }
+
+        $period = $s->period ? Period::db($s->period) : null;
+
+        DB::transaction(function () use ($upload, $s, $blocked, $period): void {
+            if (! $blocked && $period !== null) {
+                $base = ['upload_id' => $upload->id, 'region_id' => $upload->region_id, 'period_month' => $period];
+
+                foreach ([['com_route_facts', $s->routeFacts], ['com_category_facts', $s->categoryFacts], ['com_meter_facts', $s->meterFacts]] as [$table, $facts]) {
+                    foreach (array_chunk(array_values($facts), 500) as $chunk) {
+                        DB::table($table)->insert(array_map(fn (array $fact) => $base + $fact, $chunk));
+                    }
+                }
+            }
+
+            $preview = $this->previewOf($s);
+
+            DB::table('com_uploads')->where('id', $upload->id)->update([
+                'status' => ComUpload::PENDING,
+                'period_month' => $period,
+                'rows_read' => $s->rows,
+                'customer_count' => $s->customers,
+                'route_count' => count($s->routeKeys),
+                'district_count' => count($s->preview),
+                'blocker_count' => $s->blockerCount,
+                'warning_count' => count($s->warnings),
+                'checks' => json_encode(['blockers' => $s->blockers, 'warnings' => array_slice($s->warnings, 0, self::MAX_LISTED)]),
+                'preview' => json_encode($preview),
+                'progress_note' => $blocked
+                    ? 'Checked: the file cannot be published until the problems below are fixed.'
+                    : 'Checked: ready to publish.',
+                'processed_at' => now(),
+                'updated_at' => now(),
+            ]);
+        });
+    }
+
+    protected function previewOf(object $s): array
+    {
+        $districts = [];
+        $totals = ['routes' => 0, 'accounts' => 0, 'private_accounts' => 0, 'volume' => '0.000', 'billing' => 0, 'collection' => 0, 'private_volume' => '0.000', 'private_billing' => 0, 'private_collection' => 0];
+
+        foreach ($s->preview as $row) {
+            $row['routes'] = count($row['routes']);
+            $districts[] = $row;
+
+            foreach (['routes', 'accounts', 'private_accounts', 'billing', 'collection', 'private_billing', 'private_collection'] as $key) {
+                $totals[$key] += $row[$key];
+            }
+
+            $totals['volume'] = bcadd($totals['volume'], $row['volume'], 3);
+            $totals['private_volume'] = bcadd($totals['private_volume'], $row['private_volume'], 3);
+        }
+
+        usort($districts, fn ($a, $b) => strcmp($a['name'], $b['name']));
+
+        return ['districts' => $districts, 'totals' => $totals];
+    }
+
+    // ================================================================== publish, void, discard
+
+    /**
+     * Makes a checked upload live, inside one transaction: the upload is re-read lockForUpdate and judged on that copy, any live
+     * upload of the same region and month is voided ("replaced", its facts kept, its customer rows purged), and the new one
+     * takes the month (unique region_id + live_period). One audit row for the publish and one for the replaced upload.
+     */
+    public function publish(User $actor, int|string $uploadId): ComUpload
+    {
+        $upload = $this->authorizeUpload($actor, $uploadId);
+
+        try {
+            [$published, $replaced] = DB::transaction(function () use ($actor, $upload): array {
+                /** @var ComUpload $locked */
+                $locked = ComUpload::query()->whereKey($upload->id)->lockForUpdate()->firstOrFail();
+
+                if (! $locked->canBePublished()) {
+                    throw ValidationException::withMessages(['publish' => $locked->blocker_count > 0
+                        ? 'This file has problems to fix before it can be published.'
+                        : 'Only a checked upload can be published.']);
+                }
+
+                if ($locked->period_month->greaterThan(today()->startOfMonth())) {
+                    throw ValidationException::withMessages(['publish' => 'The bill period is in the future.']);
+                }
+
+                $current = ComUpload::query()
+                    ->where('region_id', $locked->region_id)
+                    ->live()
+                    ->whereDate('live_period', $locked->period_month)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($current) {
+                    $current->forceFill([
+                        'status' => ComUpload::VOIDED,
+                        'live_period' => null,
+                        'voided_at' => now(),
+                        'voided_by_user_id' => $actor->id,
+                        'void_reason' => ComUpload::REPLACED_REASON,
+                        'replaced_by_upload_id' => $locked->id,
+                    ])->save();
+                    $this->purgeCustomerRows($current->id);
+                    $current->forceFill(['customers_purged_at' => now()])->save();
+
+                    AuditLog::record('commercial.void_upload', Permission::MODULE_COMMERCIAL, ComUpload::class, $current->id, null, null, [
+                        'region_id' => $current->region_id,
+                        'period' => Period::key($current->period_month),
+                        'reason' => ComUpload::REPLACED_REASON,
+                        'replaced_by_upload_id' => $locked->id,
+                    ]);
+                }
+
+                $locked->forceFill([
+                    'status' => ComUpload::LIVE,
+                    'live_period' => $locked->period_month,
+                    'published_by_user_id' => $actor->id,
+                    'published_at' => now(),
+                    'progress_note' => 'Published.',
+                ])->save();
+
+                AuditLog::record('commercial.publish_upload', Permission::MODULE_COMMERCIAL, ComUpload::class, $locked->id, null, null, [
+                    'region_id' => $locked->region_id,
+                    'period' => Period::key($locked->period_month),
+                    'customers' => $locked->customer_count,
+                    'routes' => $locked->route_count,
+                    'districts' => $locked->district_count,
+                    'replaced_upload_id' => $current?->id,
+                ]);
+
+                return [$locked, $current];
+            });
+        } catch (UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['publish' => 'Another upload of this month was published at the same moment. Refresh the page.']);
+        }
+
+        CommercialBooksVersion::touch((int) $published->region_id);
+
+        return $published;
+    }
+
+    /** Withdraws a live upload (a reason is required): the month then has no figures until another file is published. */
+    public function void(User $actor, int|string $uploadId, string $reason): ComUpload
+    {
+        $upload = $this->authorizeUpload($actor, $uploadId);
+        $reason = trim($reason);
+
+        if ($reason === '' || mb_strlen($reason) > 500) {
+            throw ValidationException::withMessages(['reason' => 'Say in a few words why this month is withdrawn (at most 500 characters).']);
+        }
+
+        $voided = DB::transaction(function () use ($actor, $upload, $reason): ComUpload {
+            /** @var ComUpload $locked */
+            $locked = ComUpload::query()->whereKey($upload->id)->lockForUpdate()->firstOrFail();
+
+            if (! $locked->isLive()) {
+                throw ValidationException::withMessages(['reason' => 'Only a live upload can be withdrawn.']);
+            }
+
+            $locked->forceFill([
+                'status' => ComUpload::VOIDED,
+                'live_period' => null,
+                'voided_at' => now(),
+                'voided_by_user_id' => $actor->id,
+                'void_reason' => $reason,
+            ])->save();
+            $this->purgeCustomerRows($locked->id);
+            $locked->forceFill(['customers_purged_at' => now()])->save();
+
+            AuditLog::record('commercial.void_upload', Permission::MODULE_COMMERCIAL, ComUpload::class, $locked->id, null, null, [
+                'region_id' => $locked->region_id,
+                'period' => Period::key($locked->period_month),
+                'customers' => $locked->customer_count,
+            ]);
+
+            return $locked;
+        });
+
+        CommercialBooksVersion::touch((int) $voided->region_id);
+
+        return $voided;
+    }
+
+    /** Drops a checked upload nobody wants to publish (its customer rows go; nothing was live). */
+    public function discard(User $actor, int|string $uploadId): ComUpload
+    {
+        $upload = $this->authorizeUpload($actor, $uploadId);
+
+        return DB::transaction(function () use ($upload): ComUpload {
+            /** @var ComUpload $locked */
+            $locked = ComUpload::query()->whereKey($upload->id)->lockForUpdate()->firstOrFail();
+
+            if (! in_array($locked->status, [ComUpload::PENDING, ComUpload::FAILED], true)) {
+                throw ValidationException::withMessages(['discard' => 'Only an upload that is not live can be discarded.']);
+            }
+
+            $this->discardLocked($locked);
+
+            AuditLog::record('commercial.discard_upload', Permission::MODULE_COMMERCIAL, ComUpload::class, $locked->id, null, null, [
+                'region_id' => $locked->region_id,
+                'period' => $locked->period_month ? Period::key($locked->period_month) : null,
+            ]);
+
+            return $locked;
+        });
+    }
+
+    // ================================================================== retention
+
+    /**
+     * The retention rules (php artisan commercial:prune-customers): customer rows of live uploads older than
+     * `gwl.commercial_customer_months_keep` months (facts are kept for ever), checked uploads nobody published after
+     * `gwl.commercial_pending_keep_days`, and staged files older than `gwl.commercial_staged_file_hours`.
+     *
+     * @return array{customer_rows: int, uploads_purged: int, discarded: int, files: int}
+     */
+    public function prune(): array
+    {
+        $keep = max(1, (int) config('gwl.commercial_customer_months_keep', 36));
+        $cutoff = today()->startOfMonth()->subMonths($keep);
+        $rows = 0;
+        $uploads = 0;
+
+        ComUpload::query()
+            ->whereNull('customers_purged_at')
+            ->whereNotNull('period_month')
+            ->where('period_month', '<', Period::db($cutoff))
+            ->lazyById()
+            ->each(function (ComUpload $upload) use (&$rows, &$uploads): void {
+                $rows += $this->purgeCustomerRows($upload->id);
+                $upload->forceFill(['customers_purged_at' => now()])->save();
+                $uploads++;
+            });
+
+        $discarded = 0;
+
+        ComUpload::query()
+            ->where('status', ComUpload::PENDING)
+            ->where('processed_at', '<', now()->subDays(max(1, (int) config('gwl.commercial_pending_keep_days', 7))))
+            ->lazyById()
+            ->each(function (ComUpload $upload) use (&$discarded, &$rows): void {
+                DB::transaction(function () use ($upload, &$discarded, &$rows): void {
+                    $locked = ComUpload::query()->whereKey($upload->id)->lockForUpdate()->first();
+
+                    if ($locked?->status === ComUpload::PENDING) {
+                        $rows += $this->discardLocked($locked);
+                        $discarded++;
+                    }
+                });
+            });
+
+        $files = 0;
+        $disk = Storage::disk(self::DISK);
+        $limit = now()->subHours(max(1, (int) config('gwl.commercial_staged_file_hours', 24)))->getTimestamp();
+
+        foreach ($disk->files(self::FOLDER) as $file) {
+            if ($disk->lastModified($file) < $limit && ! ComUpload::query()->where('stored_path', $file)->whereIn('status', [ComUpload::QUEUED, ComUpload::PROCESSING])->exists()) {
+                $disk->delete($file);
+                ComUpload::query()->where('stored_path', $file)->update(['stored_path' => null]);
+                $files++;
+            }
+        }
+
+        return ['customer_rows' => $rows, 'uploads_purged' => $uploads, 'discarded' => $discarded, 'files' => $files];
+    }
+
+    /** Deletes an upload's customer rows (plain query: the model hook refuses deletes on purpose). Returns how many. */
+    protected function purgeCustomerRows(int $uploadId): int
+    {
+        $deleted = 0;
+
+        do {
+            $ids = DB::table('com_customer_months')->where('upload_id', $uploadId)->limit(5000)->pluck('id');
+            $deleted += $ids->isEmpty() ? 0 : DB::table('com_customer_months')->whereIn('id', $ids)->delete();
+        } while ($ids->isNotEmpty());
+
+        return $deleted;
+    }
+
+    protected function discardLocked(ComUpload $locked): int
+    {
+        $rows = $this->purgeCustomerRows($locked->id);
+
+        $locked->forceFill(['status' => ComUpload::DISCARDED, 'customers_purged_at' => now(), 'progress_note' => 'Discarded.'])->save();
+        $this->deleteStagedFile($locked);
+
+        return $rows;
+    }
+
+    // ================================================================== helpers
+
+    protected function authorizeUpload(User $actor, int|string $uploadId): ComUpload
+    {
+        abort_unless($this->scope->can($actor, 'commercial.upload'), 403, 'You do not have permission to change uploads.');
+        abort_unless($this->scope->writesForRegion($actor), 403, 'Uploads are managed by the regional office.');
+
+        // Another region's upload is as if it did not exist.
+        $upload = $this->scope->findUpload($actor, $uploadId);
+        $this->scope->authorizeRegionWrite($actor, (int) $upload->region_id);
+
+        return $upload;
+    }
+
+    protected function deleteStagedFile(ComUpload $upload): void
+    {
+        if ($upload->stored_path) {
+            Storage::disk(self::DISK)->delete($upload->stored_path);
+            DB::table('com_uploads')->where('id', $upload->id)->update(['stored_path' => null]);
+        }
+    }
+
+    protected function block(object $s, ?string $route, ?string $field, ?int $row, ?string $expected, ?string $found, string $message): void
+    {
+        $s->blockerCount++;
+
+        if (count($s->blockers) < self::MAX_LISTED) {
+            $s->blockers[] = compact('route', 'field', 'row', 'expected', 'found', 'message');
+        }
+    }
+
+    protected function warn(object $s, string $message): void
+    {
+        $s->warnings[] = $message;
+    }
+
+    /** A cell of a field: its header's column, or the next filled cell up to the next header (merged cells). */
+    protected function value(object $s, array $cells, string $field): mixed
+    {
+        if (! isset($s->ranges[$field])) {
+            return null;
+        }
+
+        [$from, $to] = $s->ranges[$field];
+
+        for ($i = $from; $i <= $to; $i++) {
+            if (isset($cells[$i]) && $cells[$i] !== '') {
+                return $cells[$i];
+            }
+        }
+
+        return null;
+    }
+
+    protected function fieldAt(object $s, int $index): ?string
+    {
+        foreach ($s->ranges as $field => [$from, $to]) {
+            if ($index >= $from && $index <= $to) {
+                return self::HEADERS[$field];
+            }
+        }
+
+        return null;
+    }
+
+    /** Account numbers are digits (12 usually, one has 13: never assume a length). */
+    protected function accountNo(mixed $value): ?string
+    {
+        if (is_int($value)) {
+            $value = (string) $value;
+        } elseif (is_float($value)) {
+            $value = sprintf('%.0F', $value);
+        }
+
+        return is_string($value) && preg_match('/^\d{6,20}$/', trim($value)) ? trim($value) : null;
+    }
+
+    protected function text(mixed $value, int $max): ?string
+    {
+        if (is_float($value)) {
+            $value = sprintf('%.0F', $value);
+        }
+
+        $text = trim((string) $value);
+
+        return $text === '' ? null : mb_substr($text, 0, $max);
+    }
+
+    protected function reading(mixed $value): ?string
+    {
+        return $value === null || $value === '' ? null : Volume::fromFile($value);
+    }
+
+    /** A date cell -> Y-m-d; 1900-01-01 and 2000-01-01 (and blanks) mean "none" -> NULL. Excel serials and text dates read. */
+    protected function date(object $s, mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        try {
+            $date = match (true) {
+                $value instanceof DateTimeInterface => Carbon::instance($value),
+                // An Excel serial; Excel counts a 29 February 1900 that never was, so serials before 61 start a day later.
+                is_int($value), is_float($value) => Carbon::create(1899, 12, (float) $value < 61 ? 31 : 30)->addDays((int) floor((float) $value)),
+                default => $this->parseTextDate((string) $value),
+            };
+        } catch (Throwable) {
+            $date = null;
+        }
+
+        if (! $date) {
+            return null;
+        }
+
+        $ymd = $date->format('Y-m-d');
+
+        return Vocabulary::isSentinelDate($ymd) ? null : (new ComUpload)->fromDateTime($date->startOfDay());
+    }
+
+    protected function parseTextDate(string $value): ?Carbon
+    {
+        $value = trim($value);
+
+        foreach (['Y-m-d', 'Y-m-d H:i:s', 'd/m/Y', 'd/m/Y H:i:s', 'd-M-Y', 'd-M-y', 'd M Y', 'j/n/Y', 'd.m.Y'] as $format) {
+            try {
+                $date = Carbon::createFromFormat('!'.$format, $value);
+            } catch (Throwable) {
+                continue;
+            }
+
+            if ($date instanceof Carbon && $date->format($format) === $value) {
+                return $date;
+            }
+        }
+
+        return Carbon::parse($value);
+    }
+
+    protected function looksLikeXlsx(string|false $path): bool
+    {
+        if (! $path || ! is_readable($path)) {
+            return false;
+        }
+
+        $handle = fopen($path, 'rb');
+        $signature = $handle ? fread($handle, 4) : '';
+
+        if ($handle) {
+            fclose($handle);
+        }
+
+        return $signature === "PK\x03\x04";
+    }
+
+    protected function chunkSize(): int
+    {
+        // 25 columns a row: stay well under every driver's placeholder limit.
+        return 1000;
+    }
+
+    public static function headerKey(string $text): string
+    {
+        return preg_replace('/[^A-Z0-9]/', '', strtoupper($text)) ?? '';
+    }
+}

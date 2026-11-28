@@ -631,6 +631,8 @@ if (config('gwl.commercial_module_enabled')) {
         ->group(function () {
             Route::get('/', [CommercialController::class, 'home'])->middleware('permission:commercial.view')->name('home');
             Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.manage_targets')->name('targets');
+            Route::get('/uploads', [CommercialController::class, 'uploads'])->middleware('permission:commercial.upload')->name('uploads');
+            Route::post('/uploads', [CommercialUploadController::class, 'store'])->middleware(['permission:commercial.upload', 'throttle:10,1'])->name('uploads.store');
         });
 }
 
