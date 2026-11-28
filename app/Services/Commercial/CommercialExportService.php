@@ -91,6 +91,123 @@ class CommercialExportService
         ];
     }
 
+    /** Rankings: only what RankingService::rankingPeers() gives (name, actual, target, efficiency, rank). */
+    public function rankings(User $user, string $month, int|string|null $region): array
+    {
+        $ranking = app(RankingService::class)->rankingPeers($user, $month, $region);
+        $tables = [];
+        $count = 0;
+
+        foreach (CommercialKpiService::KPIS as $key => $label) {
+            $rows = [];
+
+            foreach ($ranking['kpis'][$key]['rows'] ?? [] as $row) {
+                $rows[] = [$row['rank'] ?? 'No target', $row['name'], $this->number($key, $row['actual']), $this->number($key, $row['target']), $this->percent($row['efficiency'])];
+            }
+
+            $count = max($count, count($rows));
+            $tables[] = ['title' => $label, 'headings' => ['Rank', 'District', $label.' ('.CommercialKpiService::UNITS[$key].')', 'Target this month', 'Efficiency %'], 'rows' => $rows];
+        }
+
+        return [
+            'title' => 'Where the districts stand',
+            'meta' => ['Region' => (string) $ranking['region_name'], 'Month' => Period::label(Period::fromKey($month)), 'Customers' => 'Private (611)'],
+            'row_count' => $count,
+            'notes' => [
+                'Districts are ranked on Private efficiency: the actual against the monthly target (yearly target / 12).',
+                'Districts with the same efficiency share a rank. A district without a target is listed by its actual only, without a rank.',
+            ],
+            'tables' => $tables,
+            'file' => ['region' => (string) $ranking['region_name'], 'period' => $month],
+        ];
+    }
+
+    /** A debtors list (ArrearsAgeService). Customer names are in the FILE only, never in the audit row. */
+    public function debtors(User $user, string $month, string $segment, ?District $district, string $list, string $search): array
+    {
+        $arrears = app(ArrearsAgeService::class);
+        $list = array_key_exists($list, ArrearsAgeService::LISTS) ? $list : 'all';
+        $cap = (int) config('gwl.commercial_export_max_rows', 20000);
+        $result = $arrears->exportRows($user, $month, $segment, $district?->id, $list, $search, $cap);
+        $names = $this->scope->districts($user)->pluck('district_name', 'districts.id');
+        $rows = [];
+
+        foreach ($result['rows'] as $row) {
+            $run = $row['months_in_arrears'];
+            $rows[] = [
+                $row['account_no'],
+                $row['account_name'],
+                ($names[$row['district_id']] ?? '').' '.$row['route_code'],
+                $row['category'],
+                $row['status'],
+                \App\Services\Commercial\Vocabulary::METER_STATUSES[$row['meter_status']] ?? $row['meter_status'],
+                Money::cell($row['balance']),
+                Money::cell($row['last_bill']),
+                $row['months_owed'] ?? '-',
+                $row['last_pay_date'] ?? 'Never',
+                $row['days'] ?? '-',
+                ArrearsAgeService::BANDS[$row['band']],
+                $run['needs_history'] ? 'Needs more months' : ($run['at_least'] ? $run['months'].' or more' : $run['months']),
+            ];
+        }
+
+        return [
+            'title' => ArrearsAgeService::LISTS[$list],
+            'meta' => ['District' => $district?->district_name ?? 'Every district in reach', 'Month' => Period::label(Period::fromKey($month)), 'Customers' => Vocabulary::segmentLabel($segment)],
+            'row_count' => $result['count'],
+            'notes' => [
+                'Owed means a balance above zero; customers in credit are not netted off.',
+                'Days since last payment are counted to the end of the bill month. Months of bills owed = balance / the latest monthly bill.',
+                'Months in arrears = consecutive uploaded months with a balance above zero.',
+                'This file holds customer names and account numbers: keep it inside GWL.',
+            ],
+            'tables' => [[
+                'title' => 'Debtors',
+                'headings' => ['Account', 'Name', 'Route', 'Category', 'Status', 'Meter', 'Owed (GH¢)', 'Last bill (GH¢)', 'Months of bills owed', 'Last payment', 'Days since payment', 'Age band', 'Months in arrears'],
+                'rows' => $rows,
+            ]],
+            'file' => ['region' => $district?->district_name ?? 'region', 'period' => $month],
+        ];
+    }
+
+    /** The new customers list (CustomerGrowthService). */
+    public function newCustomers(User $user, string $month, string $segment, ?District $district, string $window, string $search): array
+    {
+        $growth = app(CustomerGrowthService::class);
+        $window = array_key_exists($window, CustomerGrowthService::WINDOWS) ? $window : 'month';
+        $result = $growth->exportNew($user, $month, $segment, $district?->id, $window, $search, (int) config('gwl.commercial_export_max_rows', 20000));
+        $names = $this->scope->districts($user)->pluck('district_name', 'districts.id');
+        $rows = [];
+
+        foreach ($result['rows'] as $row) {
+            $rows[] = [
+                $row['account_no'],
+                $row['account_name'],
+                ($names[$row['district_id']] ?? '').' '.$row['route_code'],
+                $row['category'],
+                Period::label(Period::fromKey($row['first_month'])),
+                $row['not_yet_billed'] ? 'New, not yet billed' : Money::cell($row['billed']),
+                Money::cell($row['paid']),
+            ];
+        }
+
+        return [
+            'title' => 'New customers',
+            'meta' => ['District' => $district?->district_name ?? 'Every district in reach', 'Period' => CustomerGrowthService::WINDOWS[$window].' to '.Period::label(Period::fromKey($month)), 'Customers' => Vocabulary::segmentLabel($segment)],
+            'row_count' => $result['count'],
+            'notes' => [
+                'A new customer is an account number that is in no earlier uploaded month of the region. The first uploaded month is the starting point and has no new customers.',
+                'This file holds customer names and account numbers: keep it inside GWL.',
+            ],
+            'tables' => [[
+                'title' => 'New customers',
+                'headings' => ['Account', 'Name', 'Route', 'Category', 'First month', 'Billed so far (GH¢)', 'Paid so far (GH¢)'],
+                'rows' => $rows,
+            ]],
+            'file' => ['region' => $district?->district_name ?? 'region', 'period' => $month],
+        ];
+    }
+
     /** The districts table of an overview payload (also the rankings' and trends' layout). */
     protected function districtTable(string $title, array $overview): array
     {

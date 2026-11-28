@@ -632,6 +632,10 @@ if (config('gwl.commercial_module_enabled')) {
             Route::get('/', [CommercialController::class, 'home'])->middleware('permission:commercial.view')->name('home');
             Route::get('/districts', [CommercialController::class, 'districts'])->middleware('permission:commercial.view')->name('districts');
             Route::get('/districts/{district}', [CommercialController::class, 'district'])->whereNumber('district')->middleware('permission:commercial.view')->name('district');
+            Route::get('/rankings', [CommercialController::class, 'rankings'])->middleware('permission:commercial.view')->name('rankings');
+            Route::get('/debtors', [CommercialController::class, 'debtors'])->middleware('permission:commercial.view_customers')->name('debtors');
+            Route::get('/growth', [CommercialController::class, 'growth'])->middleware('permission:commercial.view_customers')->name('growth');
+            Route::get('/trends', [CommercialController::class, 'trends'])->middleware('permission:commercial.view')->name('trends');
             Route::get('/export/{report}/{format}', [CommercialExportController::class, 'download'])
                 ->whereIn('report', ['overview', 'district', 'rankings', 'debtors', 'new_customers'])
                 ->whereIn('format', ['xlsx', 'pdf'])

@@ -22,7 +22,8 @@ class FactReader
     /** @return array<string, int> 'Y-m' => live upload id of the region, newest first */
     public function liveMonths(int $regionId): array
     {
-        return $this->months[$regionId] ??= ComUpload::query()
+        // Remembered for this instance only while the region's books version is unchanged (a publish or void bumps it).
+        return $this->months[$regionId.'|'.CommercialBooksVersion::current($regionId)] ??= ComUpload::query()
             ->live()
             ->where('region_id', $regionId)
             ->orderByDesc('period_month')
