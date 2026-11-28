@@ -1,7 +1,96 @@
+@php
+    $fmt = \App\Services\Commercial\Format::class;
+    $monthLabel = $context['month'] ? \App\Services\Commercial\Period::label(\App\Services\Commercial\Period::fromKey($context['month'])) : null;
+@endphp
 <div>
-    <x-ui.page-header title="Commercial overview" description="Sales, billing and collection of the month against target." />
+    <x-ui.page-header title="Commercial overview" :description="'Sales, billing and collection'.($monthLabel ? ' for '.$monthLabel : '').($context['region_name'] ? ', '.$context['region_name'] : '').'.'">
+        @if ($overview && $canExport)
+            <x-slot:actions>
+                <x-ui.button :href="route('commercial.export', ['report' => 'overview', 'format' => 'xlsx', 'month' => $context['month'], 'segment' => $segment, 'region' => $picksRegion ? $regionId : null])" file="xlsx">Excel</x-ui.button>
+                <x-ui.button :href="route('commercial.export', ['report' => 'overview', 'format' => 'pdf', 'month' => $context['month'], 'segment' => $segment, 'region' => $picksRegion ? $regionId : null])" file="pdf">PDF</x-ui.button>
+            </x-slot:actions>
+        @endif
+    </x-ui.page-header>
+
     @include('livewire.commercial.partials.reach-notice')
+
     @if ($hasReach)
-        <x-ui.empty-state icon="upload" title="No month has been uploaded yet." description="The regional office uploads the billing system's Detailed Billing Report every month." />
+        @include('livewire.commercial.partials.toolbar')
+
+        @if (! $overview)
+            <x-ui.empty-state icon="upload" title="No month has been uploaded yet." description="The regional office uploads the billing system's Detailed Billing Report every month; the figures appear here once it is published.">
+                @if ($mayUpload)
+                    <x-ui.button :href="route('commercial.uploads')" variant="primary" icon="upload">Upload a month</x-ui.button>
+                @endif
+            </x-ui.empty-state>
+        @else
+            @php $total = $overview['total']; @endphp
+            <section class="com-kpis dash-row" aria-label="The three headline figures">
+                @foreach (['sales', 'billing', 'collection'] as $key)
+                    @include('livewire.commercial.partials.kpi-card', [
+                        'kpi' => $key,
+                        'values' => $total['kpis'][$key],
+                        'hasTargets' => $overview['has_targets'],
+                        'note' => $key === 'collection' ? $kpi->collectionRatioSentence($total['collection_ratio']) : null,
+                    ])
+                @endforeach
+            </section>
+
+            <div class="grid gap-4 lg:grid-cols-3 dash-row">
+                <x-ui.card title="Districts at a glance" :padded="false" class="lg:col-span-2">
+                    <x-ui.table :label="'Districts at a glance, '.$monthLabel" :sticky="false">
+                        <x-slot:head>
+                            <tr>
+                                <th scope="col">District</th>
+                                <th scope="col" class="num">Sales (m3)</th>
+                                <th scope="col" class="num">Billing (GH¢)</th>
+                                <th scope="col" class="num">Collection (GH¢)</th>
+                                @if ($overview['has_targets']) <th scope="col" class="num">Collection efficiency</th> @endif
+                                <th scope="col" class="num">Collected per GH¢ 100 billed</th>
+                            </tr>
+                        </x-slot:head>
+                        @foreach ($overview['districts'] as $row)
+                            <tr wire:key="glance-{{ $row['district_id'] }}">
+                                <th scope="row"><a class="link" href="{{ route('commercial.district', ['district' => $row['district_id'], 'month' => $context['month'], 'segment' => $segment]) }}">{{ $row['name'] }}</a></th>
+                                @if ($row['has_figures'])
+                                    <td class="num">{{ $fmt::cell('sales', $row['kpis']['sales']['actual']) }}</td>
+                                    <td class="num">{{ $fmt::cell('billing', $row['kpis']['billing']['actual']) }}</td>
+                                    <td class="num">{{ $fmt::cell('collection', $row['kpis']['collection']['actual']) }}</td>
+                                    @if ($overview['has_targets'])
+                                        <td class="num"><span class="com-tone-{{ $row['kpis']['collection']['tone'] ?? 'none' }}">{{ $fmt::percent($row['kpis']['collection']['efficiency']) }}</span></td>
+                                    @endif
+                                    <td class="num">{{ $row['collection_ratio'] === null ? '-' : number_format($row['collection_ratio'] * 100, 0) }}</td>
+                                @else
+                                    <td class="cell-muted" colspan="{{ $overview['has_targets'] ? 5 : 4 }}">No figures this month</td>
+                                @endif
+                            </tr>
+                        @endforeach
+                    </x-ui.table>
+                    <div class="p-4"><a class="link" href="{{ route('commercial.districts', ['month' => $context['month'], 'segment' => $segment]) }}">See every figure by district</a></div>
+                </x-ui.card>
+
+                <x-ui.card title="Things to look at">
+                    @if ($insights === [])
+                        <p class="cell-muted">Nothing stands out this month.</p>
+                    @else
+                        <ul class="com-list">
+                            @foreach ($insights as $item)
+                                <li>
+                                    <x-ui.icon :name="$item['tone'] === 'danger' ? 'circle-alert' : ($item['tone'] === 'warning' ? 'triangle-alert' : 'info')" class="icon-sm com-tone-{{ $item['tone'] === 'info' ? 'none' : $item['tone'] }}" />
+                                    <a class="link" href="{{ route($item['route'], $item['params']) }}">{{ $item['text'] }}</a>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </x-ui.card>
+            </div>
+
+            <p class="cell-muted">
+                @if ($overview['has_targets'])
+                    Efficiency is the actual against the monthly target (the yearly target divided by 12): green from 100%, amber from 85%, red below.
+                @endif
+                Arrows compare with {{ $overview['previous_month'] ? \App\Services\Commercial\Period::label(\App\Services\Commercial\Period::fromKey($overview['previous_month'])) : 'the month before, once it is uploaded' }}.
+            </p>
+        @endif
     @endif
 </div>

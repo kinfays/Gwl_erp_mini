@@ -1,0 +1,165 @@
+<?php
+
+namespace App\Services\Commercial;
+
+use App\Models\ComUpload;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Reads and adds up the immutable monthly facts (com_route_facts, com_category_facts, com_meter_facts) of LIVE uploads, so the
+ * KPI screens never scan the customer rows. It only sums (bcmath for volumes, integers for pesewas): every ratio, target and
+ * efficiency is CommercialKpiService's, and who may see which district is decided by the callers through CommercialScope
+ * (this class is given district ids already inside the reach).
+ *
+ * A "figures" array: accounts, billed_accounts, owing_accounts, sales (m3 string), water_charge, billing, collection (pesewas),
+ * owed, credit (pesewas, a credit kept as a positive amount), unbilled, estimated, estimated_faulty, faulty, disconnected.
+ */
+class FactReader
+{
+    /** @var array<int, array<string, int>> */
+    private array $months = [];
+
+    /** @return array<string, int> 'Y-m' => live upload id of the region, newest first */
+    public function liveMonths(int $regionId): array
+    {
+        return $this->months[$regionId] ??= ComUpload::query()
+            ->live()
+            ->where('region_id', $regionId)
+            ->orderByDesc('period_month')
+            ->get(['id', 'period_month'])
+            ->mapWithKeys(fn (ComUpload $upload) => [Period::key($upload->period_month) => (int) $upload->id])
+            ->all();
+    }
+
+    public static function empty(): array
+    {
+        return [
+            'accounts' => 0, 'billed_accounts' => 0, 'owing_accounts' => 0, 'sales' => '0.000', 'water_charge' => 0,
+            'billing' => 0, 'collection' => 0, 'owed' => 0, 'credit' => 0, 'unbilled' => 0, 'estimated' => 0,
+            'estimated_faulty' => 0, 'faulty' => 0, 'disconnected' => 0,
+        ];
+    }
+
+    public static function add(array $a, array $b): array
+    {
+        foreach ($b as $key => $value) {
+            $a[$key] = $key === 'sales' ? Volume::add($a[$key] ?? '0', $value) : ($a[$key] ?? 0) + (int) $value;
+        }
+
+        return $a;
+    }
+
+    /**
+     * District figures of the uploads for the segment (from the category facts).
+     *
+     * @param  list<int>  $uploadIds
+     * @param  list<int>  $districtIds
+     * @return array<int, array<int, array>> [upload id][district id] => figures
+     */
+    public function districtFigures(array $uploadIds, array $districtIds, string $segment): array
+    {
+        $out = [];
+
+        foreach ($this->categoryRows($uploadIds, $districtIds, $segment) as $row) {
+            $out[(int) $row->upload_id][(int) $row->district_id] = self::add($out[(int) $row->upload_id][(int) $row->district_id] ?? self::empty(), $this->figures($row));
+        }
+
+        return $out;
+    }
+
+    /**
+     * Category figures of the uploads (the category mix).
+     *
+     * @return array<int, array<string, array>> [upload id][category code] => figures
+     */
+    public function categoryFigures(array $uploadIds, array $districtIds, string $segment): array
+    {
+        $out = [];
+
+        foreach ($this->categoryRows($uploadIds, $districtIds, $segment) as $row) {
+            $out[(int) $row->upload_id][(string) $row->service_category] = self::add($out[(int) $row->upload_id][(string) $row->service_category] ?? self::empty(), $this->figures($row));
+        }
+
+        return $out;
+    }
+
+    /**
+     * Route figures of one district in one upload. A route is ALWAYS district + code; this is one district's routes.
+     *
+     * @return array<string, array> route code => figures
+     */
+    public function routeFigures(int $uploadId, int $districtId, string $segment): array
+    {
+        $query = DB::table('com_route_facts')->where('upload_id', $uploadId)->where('district_id', $districtId);
+        Vocabulary::applySegment($query, $segment, 'segment');
+        $out = [];
+
+        foreach ($query->get() as $row) {
+            $out[(string) $row->route_code] = self::add($out[(string) $row->route_code] ?? self::empty(), $this->figures($row));
+        }
+
+        ksort($out, SORT_STRING);
+
+        return $out;
+    }
+
+    /**
+     * Meter health: accounts, estimated bills, billing and collection by meter status.
+     *
+     * @return array<int, array<string, array{accounts: int, estimated: int, billing: int, collection: int}>> [upload id][W|F|N|U]
+     */
+    public function meterFigures(array $uploadIds, array $districtIds, string $segment): array
+    {
+        if ($uploadIds === [] || $districtIds === []) {
+            return [];
+        }
+
+        $query = DB::table('com_meter_facts')->whereIn('upload_id', $uploadIds)->whereIn('district_id', $districtIds);
+        Vocabulary::applySegment($query, $segment, 'segment');
+        $out = [];
+
+        foreach ($query->get() as $row) {
+            $cell = $out[(int) $row->upload_id][(string) $row->meter_status] ?? ['accounts' => 0, 'estimated' => 0, 'billing' => 0, 'collection' => 0];
+            $cell['accounts'] += (int) $row->accounts;
+            $cell['estimated'] += (int) $row->estimated_count;
+            $cell['billing'] += (int) $row->billing;
+            $cell['collection'] += (int) $row->collection;
+            $out[(int) $row->upload_id][(string) $row->meter_status] = $cell;
+        }
+
+        return $out;
+    }
+
+    /** @return \Illuminate\Support\Collection<int, object> */
+    protected function categoryRows(array $uploadIds, array $districtIds, string $segment)
+    {
+        if ($uploadIds === [] || $districtIds === []) {
+            return collect();
+        }
+
+        $query = DB::table('com_category_facts')->whereIn('upload_id', $uploadIds)->whereIn('district_id', $districtIds);
+        Vocabulary::applySegment($query, $segment, 'is_private');
+
+        return $query->get();
+    }
+
+    protected function figures(object $row): array
+    {
+        return [
+            'accounts' => (int) $row->accounts,
+            'billed_accounts' => (int) $row->billed_accounts,
+            'owing_accounts' => (int) $row->owing_accounts,
+            'sales' => Volume::normalise($row->volume),
+            'water_charge' => (int) $row->water_charge,
+            'billing' => (int) $row->billing,
+            'collection' => (int) $row->collection,
+            'owed' => (int) $row->owed_balance,
+            'credit' => (int) $row->credit_balance,
+            'unbilled' => (int) $row->unbilled_count,
+            'estimated' => (int) $row->estimated_count,
+            'estimated_faulty' => (int) $row->estimated_faulty_count,
+            'faulty' => (int) $row->faulty_or_no_meter_count,
+            'disconnected' => (int) $row->disconnected_count,
+        ];
+    }
+}

@@ -630,6 +630,13 @@ if (config('gwl.commercial_module_enabled')) {
         ->name('commercial.')
         ->group(function () {
             Route::get('/', [CommercialController::class, 'home'])->middleware('permission:commercial.view')->name('home');
+            Route::get('/districts', [CommercialController::class, 'districts'])->middleware('permission:commercial.view')->name('districts');
+            Route::get('/districts/{district}', [CommercialController::class, 'district'])->whereNumber('district')->middleware('permission:commercial.view')->name('district');
+            Route::get('/export/{report}/{format}', [CommercialExportController::class, 'download'])
+                ->whereIn('report', ['overview', 'district', 'rankings', 'debtors', 'new_customers'])
+                ->whereIn('format', ['xlsx', 'pdf'])
+                ->middleware(['permission:commercial.export', 'throttle:30,1'])
+                ->name('export');
             Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.manage_targets')->name('targets');
             Route::get('/uploads', [CommercialController::class, 'uploads'])->middleware('permission:commercial.upload')->name('uploads');
             Route::post('/uploads', [CommercialUploadController::class, 'store'])->middleware(['permission:commercial.upload', 'throttle:10,1'])->name('uploads.store');
