@@ -11,7 +11,7 @@ use Illuminate\Database\Seeder;
  * Mirrors the grants of migration 2026_11_28_000003_seed_commercial_access, for fresh installs (the migration runs before
  * RoleSeeder there) and for tests that seed roles themselves (docs/23-module-commercial.md):
  *  - super_admin and regional_commercial_manager: every commercial.* permission and the module;
- *  - commercial_officer: view, view_customers, upload (what they may do depends on where they are based: CommercialScope);
+ *  - commercial_officer: view, view_customers, upload, export (what they may do depends on where they are based: CommercialScope);
  *  - district_manager: view and view_customers, read-only, their own district.
  * Nobody else holds any.
  */
@@ -20,7 +20,7 @@ class CommercialRolePermissionSeeder extends Seeder
     public const GRANTS = [
         'super_admin' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export'],
         'regional_commercial_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export'],
-        'commercial_officer' => ['commercial.view', 'commercial.view_customers', 'commercial.upload'],
+        'commercial_officer' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.export'],
         'district_manager' => ['commercial.view', 'commercial.view_customers'],
     ];
 

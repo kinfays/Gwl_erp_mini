@@ -260,6 +260,7 @@ class CustomerGrowthService
             'district_id' => (int) $row->district_id,
             'route_code' => (string) $row->route_code,
             'category' => (string) $row->service_category,
+            'category_label' => Vocabulary::categoryLabel((string) $row->service_category),
             'first_month' => Period::key($row->period_month),
             'billed' => (int) $row->billed_so_far,
             'paid' => (int) $row->paid_so_far,

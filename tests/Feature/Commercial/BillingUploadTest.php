@@ -184,6 +184,34 @@ class BillingUploadTest extends CommercialTestCase
         $this->assertSame(2, ComCustomerMonth::query()->where('route_code', '4601')->where('district_id', $this->amasaman->id)->where('is_private', true)->count());
     }
 
+    public function test_the_data_sheet_is_read_when_the_document_map_comes_first(): void
+    {
+        $upload = $this->upload($this->rcom(), $this->sampleMonth()->withDocumentMap());
+
+        $this->assertSame(0, $upload->blocker_count, json_encode($upload->checks));
+        $this->assertSame(5, $upload->customer_count);
+        $this->assertSame([], $upload->checks['warnings'], 'the named data sheet is read without a sheet warning');
+    }
+
+    public function test_a_route_repeated_in_its_own_district_is_added_together_with_a_warning(): void
+    {
+        $file = $this->sampleMonth()->route('AMASAMAN', '4601', [BillingWorkbook::customer('100000000009')]);
+        $upload = $this->upload($this->rcom(), $file);
+
+        $this->assertSame(0, $upload->blocker_count, json_encode($upload->checks));
+        $this->assertCount(1, $upload->checks['warnings']);
+        $this->assertStringContainsString('AMASAMAN 4601 appears more than once', $upload->checks['warnings'][0]);
+
+        $this->uploads()->publish($this->rcom(), $upload->id);
+        $amasaman = ComRouteFact::query()->where('district_id', $this->amasaman->id)->where('route_code', '4601')->where('segment', 'private')->sole();
+        $this->assertSame(3, (int) $amasaman->accounts, 'the two parts of Amasaman 4601 are one route');
+
+        // Sowutuom 4601 is another district's route: never added to Amasaman's, and no warning about it.
+        $sowutuom = ComRouteFact::query()->where('district_id', $this->sowutuom->id)->where('route_code', '4601')->where('segment', 'private')->sole();
+        $this->assertSame(1, (int) $sowutuom->accounts);
+        $this->assertSame(3, $upload->route_count, 'Amasaman 4601, Sowutuom 4601 and Odorkor 2202');
+    }
+
     public function test_only_the_regional_office_uploads_and_only_its_own_region(): void
     {
         $file = BillingWorkbook::make()->route('KUMASI', '1001', [BillingWorkbook::customer('900000000001')]);

@@ -121,8 +121,8 @@
                             <th scope="row"><button type="button" class="link" wire:click="showAccount('{{ $row['account_no'] }}')">{{ $row['account_no'] }}</button></th>
                             <td>{{ $row['account_name'] }}</td>
                             <td class="nowrap">{{ $districtNames[$row['district_id']] ?? '' }} {{ $row['route_code'] }}</td>
-                            <td>{{ $row['category'] }}</td>
-                            <td>{{ $row['status'] }}</td>
+                            <td>{{ $row['category_label'] }}</td>
+                            <td>{{ $row['status_label'] }}</td>
                             <td>{{ $meter[$row['meter_status']] ?? $row['meter_status'] }}</td>
                             <td class="num">{{ $money($row['balance']) }}</td>
                             <td class="num">{{ $money($row['last_bill']) }}</td>

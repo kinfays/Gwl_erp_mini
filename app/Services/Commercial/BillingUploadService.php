@@ -215,6 +215,9 @@ class BillingUploadService
 
             public array $routeKeys = [];
 
+            /** @var array<string, int> district id (or file name) + code -> first row */
+            public array $openedRoutes = [];
+
             public array $routeFacts = [];
 
             public array $categoryFacts = [];
@@ -315,7 +318,7 @@ class BillingUploadService
         $sheet = $this->reader->sheetName();
 
         if ($sheet !== null && $sheet !== BillingFileReader::EXPECTED_SHEET) {
-            $this->warn($s, 'The sheet is called "'.mb_substr($sheet, 0, 40).'" instead of "'.BillingFileReader::EXPECTED_SHEET.'". The first sheet was read.');
+            $this->warn($s, 'The sheet is called "'.mb_substr($sheet, 0, 40).'" instead of "'.BillingFileReader::EXPECTED_SHEET.'". It was read as the report.');
         }
 
         $same = ComUpload::query()
@@ -493,6 +496,17 @@ class BillingUploadService
         }
 
         $label = $name.' '.$group['code'];
+
+        // A route is district + code: the same code in ANOTHER district is a different route and is never added to this one.
+        // Only the same code of the same district showing up again is one route, and its rows are added together.
+        $routeKey = ($s->districtNames[$name]['district_id'] ?? $name).'|'.$group['code'];
+
+        if (isset($s->openedRoutes[$routeKey])) {
+            $this->warn($s, 'The route '.$label.' appears more than once (rows '.$s->openedRoutes[$routeKey].' and '.$row.'). Both parts are in the same district, so their figures are added together.');
+        } else {
+            $s->openedRoutes[$routeKey] = $row;
+        }
+
         $s->route = [
             'label' => $label,
             'district_name' => $name,

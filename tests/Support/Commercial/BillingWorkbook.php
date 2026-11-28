@@ -32,6 +32,9 @@ class BillingWorkbook
 
     public bool $grandTotal = false;
 
+    /** Write the billing system's "Document map" sheet FIRST, as the real export does. */
+    public bool $documentMap = false;
+
     public static function make(): self
     {
         return new self;
@@ -55,6 +58,13 @@ class BillingWorkbook
     public function route(string $district, string $code, array $customers, array $subtotal = []): self
     {
         $this->routes[] = ['district' => $district, 'code' => $code, 'customers' => $customers, 'subtotal' => $subtotal];
+
+        return $this;
+    }
+
+    public function withDocumentMap(): self
+    {
+        $this->documentMap = true;
 
         return $this;
     }
@@ -110,6 +120,18 @@ class BillingWorkbook
     {
         $writer = new Writer;
         $writer->openToFile($path);
+
+        if ($this->documentMap) {
+            $writer->getCurrentSheet()->setName('Document map');
+            $this->add($writer, [0 => 'rptBillingDetails_ExP'], 2);
+
+            foreach ($this->routes as $route) {
+                $this->add($writer, [1 => $route['district'].' '.$route['code']], 2);
+            }
+
+            $writer->addNewSheetAndMakeItCurrent();
+        }
+
         $writer->getCurrentSheet()->setName($this->sheet);
 
         $columns = $this->columns();

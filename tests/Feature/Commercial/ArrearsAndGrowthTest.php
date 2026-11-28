@@ -8,6 +8,7 @@ use App\Models\AuditLog;
 use App\Services\Commercial\ArrearsAgeService;
 use App\Services\Commercial\CustomerGrowthService;
 use App\Services\Commercial\Period;
+use App\Services\Commercial\Vocabulary;
 use DateTimeImmutable;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Livewire\Livewire;
@@ -99,10 +100,23 @@ class ArrearsAndGrowthTest extends CommercialTestCase
 
     public function test_disconnected_accounts_that_still_owe(): void
     {
-        $this->publishMonth($this->month('July', ['100000000001' => ['account_status' => 'DISCONNECTED'], '100000000002' => ['account_status' => 'DISCONNECTED', 'paid_this_month' => 1000]]));
+        $this->publishMonth($this->month('July', ['100000000001' => ['account_status' => 'DISN'], '100000000002' => ['account_status' => 'DISC', 'paid_this_month' => 1000], '100000000003' => ['account_status' => 'ACTN']]));
 
         $rows = $this->arrears()->debtors($this->rcom(), '2026-07', 'all', null, 'disconnected', '', 'balance_due', 'desc', 1)['rows'];
         $this->assertSame(['100000000001'], array_column($rows, 'account_no'));
+        $this->assertSame('Disconnected, non-payment (DISN)', $rows[0]['status_label']);
+        $this->assertSame('Domestic metered (611)', $rows[0]['category_label']);
+
+        foreach (['DISC', 'DISN', 'DISO', ' disc '] as $code) {
+            $this->assertTrue(Vocabulary::isDisconnected($code), $code);
+        }
+
+        foreach (['ACTB', 'ACTN', 'SUSP', 'HOLD', 'NFLO', 'VACN', 'TRFR', 'CNTL', '', null] as $code) {
+            $this->assertFalse(Vocabulary::isDisconnected($code), (string) $code);
+        }
+
+        $this->assertSame('Active, billing (ACTB)', Vocabulary::statusLabel('actb'));
+        $this->assertSame('Category 999', Vocabulary::categoryLabel('999'));
     }
 
     public function test_customer_rows_are_scoped_exactly_like_the_districts(): void

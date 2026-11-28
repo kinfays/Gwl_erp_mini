@@ -17,7 +17,7 @@ class CommercialAccessTest extends CommercialTestCase
     {
         $expected = [
             'regional_commercial_manager' => ['commercial.export', 'commercial.manage_targets', 'commercial.upload', 'commercial.view', 'commercial.view_customers'],
-            'commercial_officer' => ['commercial.upload', 'commercial.view', 'commercial.view_customers'],
+            'commercial_officer' => ['commercial.export', 'commercial.upload', 'commercial.view', 'commercial.view_customers'],
             'district_manager' => ['commercial.view', 'commercial.view_customers'],
         ];
 

@@ -140,7 +140,7 @@
                             <th scope="row">{{ $row['account_no'] }}</th>
                             <td>{{ $row['account_name'] }}</td>
                             <td class="nowrap">{{ $districtNames[$row['district_id']] ?? '' }} {{ $row['route_code'] }}</td>
-                            <td>{{ $row['category'] }}</td>
+                            <td>{{ $row['category_label'] }}</td>
                             <td>{{ $label($row['first_month']) }}</td>
                             <td class="num">{{ $row['not_yet_billed'] ? 'New, not yet billed' : $money($row['billed']) }}</td>
                             <td class="num">{{ $money($row['paid']) }}</td>

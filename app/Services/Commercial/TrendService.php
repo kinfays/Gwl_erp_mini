@@ -90,6 +90,7 @@ class TrendService
             foreach ($categories as $code => $f) {
                 $mix[] = [
                     'category' => (string) $code,
+                    'category_label' => Vocabulary::categoryLabel((string) $code),
                     'accounts' => $f['accounts'],
                     'billing' => $f['billing'],
                     'collection' => $f['collection'],

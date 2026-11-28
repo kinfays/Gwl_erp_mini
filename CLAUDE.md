@@ -95,7 +95,8 @@ A **Commercial** module (behind `GWL_COMMERCIAL_MODULE_ENABLED`, default off; ro
 read-only `district_manager`; design and as-built notes: `docs/23-module-commercial.md`) is a monthly KPI analysis (Sales = `Consume` m3, Billing =
 `Month Total`, Collection = `Paid This Month`: actual, target, efficiency; routes, rankings, debtors, customer growth, trends) built from the billing
 system's "Detailed Billing Report" that each regional office uploads, ONE month of ONE region per file. Things that are easy to get wrong:
-- **Every definition is written once**: Private = category `611` only, meter/bill statuses, disconnected and the "none" dates (1900-01-01, 2000-01-01)
+- **Every definition is written once**: Private = category `611` only, meter/bill statuses, the account status codes (disconnected = `DISC`/`DISN`/`DISO`),
+  category names, and the "none" dates (1900-01-01, 2000-01-01)
   in `Services/Commercial/Vocabulary` (applied while the file is read and STORED: `is_private`, `meter_status`, `bill_status`, `is_disconnected`;
   never re-derived in a query or Blade); efficiency, month / year-to-date targets, the region target (sum, blank unless every district with figures
   that year has one) and every ratio ONLY in `CommercialKpiService`; who owes and the age of arrears ONLY in `ArrearsAgeService`; new / lost /
@@ -112,14 +113,14 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
 - **Rankings are the ONE deliberate exception to district scoping**: `CommercialScope::peerDistricts()` (the viewer's own region) is used ONLY by
   `RankingService::rankingPeers()`, which returns ONLY name, actual, target, efficiency, rank (and `is_you`) of the three KPIs, Private, one month:
   never routes, balances, categories or customers. A test pins the columns.
-- **A route is ALWAYS district + 4-digit code** (`AMASAMAN 4601`): the same code is reused by different districts. Every table, query, screen and
+- **A route is ALWAYS district + 4-digit code** (`AMASAMAN 4601`): the same code is reused by different districts and is never added across them (only a repeat within the SAME district is one route). Every table, query, screen and
   export keys a route by `district_id` + `route_code`; never group, join or show by the code alone. File district names meet ERP districts ONLY in
   `DistrictResolver` (aliases `GWL_COMMERCIAL_DISTRICT_ALIASES`, normalised name, one part of a slashed ERP name); an unmatched name blocks.
 - **`BillingUploadService` is the only writer** of `com_uploads`, `com_customer_months` and the fact tables (`com_route_facts`, `com_category_facts`,
   `com_meter_facts`; model hook `ImmutableCommercialRow` refuses updates/deletes; purges are its plain queries), and **`analyze()` holds every rule
   of the file**: columns by header NAME (spacer/merged columns), the `BILL PERIOD`/`REGION` filter cell (one month, not future, the uploader's
   region), route subtotals reconciled (count with thousands comma, consume, month total, paid, balance due; 0.01), Month Total = charges, duplicate
-  accounts, blank names, formulas refused, caps. The file is streamed by `BillingFileReader` (OpenSpout read-only reader, first sheet) in the queued
+  accounts, blank names, formulas refused, caps. The file is streamed by `BillingFileReader` (OpenSpout read-only reader; the sheet NAMED `rptBillingDetails_ExP`, because the export puts a "Document map" sheet first) in the queued
   job `ProcessBillingUpload` (**a queue worker is needed**; tests use `sync`); customer rows go in chunks of 1,000; a blocked file keeps no rows.
   The upload is a plain multipart POST (`CommercialUploadController`), NOT a Livewire temporary upload (12 MB cap; a real month is 13.8 MB).
   Publish is one transaction with `lockForUpdate` and replaces a live upload of the same region and month (voided `replaced`, facts kept, customer

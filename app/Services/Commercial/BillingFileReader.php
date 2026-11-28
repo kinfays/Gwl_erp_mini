@@ -15,11 +15,15 @@ use RuntimeException;
  *
  * Each row comes out as ['row' => sheet row number (1-based), 'cells' => [column index => value], 'formulas' => [column index]]:
  * a value is a string, int, float, DateTimeInterface or null; a cell holding a formula is reported in `formulas` (its value
- * is never used). Only the FIRST sheet is read.
+ * is never used). ONE sheet is read: the one named rptBillingDetails_ExP or, when no sheet has that name, the first sheet that is
+ * not the report's "Document map" (the billing system's export puts a Document map sheet FIRST, before the data).
  */
 class BillingFileReader
 {
     public const EXPECTED_SHEET = 'rptBillingDetails_ExP';
+
+    /** The navigation sheet the billing system writes before the data; never the data. */
+    public const DOCUMENT_MAP_SHEET = 'Document map';
 
     private ?string $sheetName = null;
 
@@ -35,7 +39,21 @@ class BillingFileReader
         try {
             $reader->open($path);
 
+            $chosen = null;
+
             foreach ($reader->getSheetIterator() as $sheet) {
+                if (strcasecmp(trim($sheet->getName()), self::EXPECTED_SHEET) === 0) {
+                    $chosen = $sheet;
+
+                    break;
+                }
+
+                if ($chosen === null && strcasecmp(trim($sheet->getName()), self::DOCUMENT_MAP_SHEET) !== 0) {
+                    $chosen = $sheet;
+                }
+            }
+
+            foreach ($chosen === null ? [] : [$chosen] as $sheet) {
                 $this->sheetName = $sheet->getName();
 
                 foreach ($sheet->getRowIterator() as $rowNumber => $row) {
@@ -56,8 +74,6 @@ class BillingFileReader
 
                     yield ['row' => (int) $rowNumber, 'cells' => $cells, 'formulas' => $formulas];
                 }
-
-                break;
             }
         } finally {
             $reader->close();

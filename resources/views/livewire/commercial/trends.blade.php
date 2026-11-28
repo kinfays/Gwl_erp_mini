@@ -120,7 +120,7 @@
                         </x-slot:head>
                         @forelse ($trends['categories'] as $cat)
                             <tr>
-                                <th scope="row">{{ $cat['category'] }}@if ($cat['category'] === \App\Services\Commercial\Vocabulary::PRIVATE_CATEGORY) <span class="cell-muted">(Private)</span>@endif</th>
+                                <th scope="row">{{ $cat['category_label'] }}@if ($cat['category'] === \App\Services\Commercial\Vocabulary::PRIVATE_CATEGORY) <span class="cell-muted">(Private)</span>@endif</th>
                                 <td class="num">{{ number_format($cat['accounts']) }}</td>
                                 <td class="num">{{ $fmt::percent($cat['billing_share']) }}</td>
                                 <td class="num">{{ $fmt::percent($cat['collection_share']) }}</td>

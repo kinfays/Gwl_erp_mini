@@ -159,5 +159,11 @@ class CommercialKpiTest extends CommercialTestCase
 
         // A district manager holds no commercial.export.
         $this->actingAs($this->districtManager('DM001', $this->amasaman))->get(route('commercial.export', ['report' => 'overview', 'format' => 'xlsx', 'month' => '2026-07']))->assertForbidden();
+
+        // A Commercial Officer exports what they reach: the region at the regional office, only their own district at a district.
+        $this->actingAs($this->officer())->get(route('commercial.export', ['report' => 'overview', 'format' => 'xlsx', 'month' => '2026-07']))->assertOk();
+        $districtOfficer = $this->officer('CO002', $this->amasaman);
+        $this->actingAs($districtOfficer)->get(route('commercial.export', ['report' => 'district', 'format' => 'xlsx', 'district' => $this->amasaman->id, 'month' => '2026-07']))->assertOk();
+        $this->actingAs($districtOfficer)->get(route('commercial.export', ['report' => 'district', 'format' => 'xlsx', 'district' => $this->sowutuom->id, 'month' => '2026-07']))->assertNotFound();
     }
 }
