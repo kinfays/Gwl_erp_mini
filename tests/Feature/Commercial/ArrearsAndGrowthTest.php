@@ -117,6 +117,7 @@ class ArrearsAndGrowthTest extends CommercialTestCase
 
         $this->assertSame('Active, billing (ACTB)', Vocabulary::statusLabel('actb'));
         $this->assertSame('Category 999', Vocabulary::categoryLabel('999'));
+        $this->assertSame('Ministries, departments and agencies (621)', Vocabulary::categoryLabel('621'));
     }
 
     public function test_customer_rows_are_scoped_exactly_like_the_districts(): void

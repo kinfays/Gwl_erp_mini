@@ -73,7 +73,7 @@ class Vocabulary
 
     /**
      * Service category names, by code, as the billing system lists them. A code that is not here is shown as "Category <code>"
-     * (621, 622 and 999 appear in files but their names were not given).
+     * (601 and 999 appear in files but their names were not given).
      */
     public const CATEGORIES = [
         '602' => 'Bulk supply free zones',
@@ -90,6 +90,8 @@ class Vocabulary
         '618' => 'Industrial sewer',
         '619' => 'Institution sewer',
         '620' => 'Security services',
+        '621' => 'Ministries, departments and agencies',
+        '622' => 'Metropolitan, municipal and district assemblies',
         '623' => '1st cycle institution',
         '624' => '2nd cycle institution',
         '625' => 'Municipal sewer',
@@ -100,11 +102,13 @@ class Vocabulary
         '630' => 'Bottled water and drinks',
         '631' => 'Intra company sales',
         '632' => 'Ports and harbours',
+        '633' => 'Bottled water and drinks sewer',
         '635' => 'Tanker owners',
         '641' => 'Standpipes',
         '642' => 'Hand pumps',
         '643' => 'Metered standpipes',
         '651' => 'Reconnection fee',
+        '652' => 'New service connection fee',
         '653' => 'Meter rent charges',
         '654' => 'Transport charges',
         '662' => 'Rental from G. House',

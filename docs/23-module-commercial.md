@@ -23,7 +23,7 @@ per district, then per route, then rankings and trends, plus who owes (and for h
 | Bill status | `REGULAR`, `UNBILLED`; both `ESTIMATE` and `ESTIMATED` are estimated | `Vocabulary::billStatus()` |
 | Account status | The billing system's codes: `ACTB` active billing, `ACTN` active non-billing, `DISC` disconnected, `DISN` disconnected non-pay, `DISO` disconnected others, `CNTL` control account, `HOLD` holding billing actions, `NFLO` no flow, `SUSP` suspended, `TRFR` transferred, `VACN` vacant account (shown as "Active, billing (ACTB)") | `Vocabulary::ACCOUNT_STATUSES`, `statusLabel()` |
 | Disconnected | Status `DISC`, `DISN` or `DISO` | `Vocabulary::isDisconnected()` |
-| Category names | Shown as "Domestic metered (611)" from the billing system's list; a code with no name is "Category 621" (601, 621, 622, 652 and 999 appear in the files without a name yet: add them to `Vocabulary::CATEGORIES`) | `Vocabulary::categoryLabel()` |
+| Category names | Shown as "Domestic metered (611)" from the billing system's list; a code with no name is "Category 621" (601 and 999 appear in the files without a name yet: add them to `Vocabulary::CATEGORIES`) | `Vocabulary::categoryLabel()` |
 | "None" dates | `1900-01-01` and `2000-01-01` (stored as NULL) | `Vocabulary::isSentinelDate()` |
 | Month target | Yearly target / 12 (Private only) | `CommercialKpiService` |
 | Efficiency | Actual / monthly target x 100, **Private view only**. Green from 100 %, amber from 85 %, red below. No target = no efficiency (blank, never 0, never carried over from another year). | `CommercialKpiService` |
