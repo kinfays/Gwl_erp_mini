@@ -39,6 +39,9 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Staff\StaffController;
 use App\Http\Controllers\Distribution\DistributionController;
 use App\Http\Controllers\Distribution\DistributionExportController;
+use App\Http\Controllers\Commercial\CommercialController;
+use App\Http\Controllers\Commercial\CommercialExportController;
+use App\Http\Controllers\Commercial\CommercialUploadController;
 use App\Http\Controllers\Finance\AuditController;
 use App\Http\Controllers\Finance\FinanceController;
 use App\Http\Controllers\Finance\FinanceExportController;
@@ -615,6 +618,19 @@ if (config('gwl.distribution_module_enabled')) {
                 ->whereNumber('district')
                 ->middleware(['permission:distribution.export', 'throttle:30,1'])
                 ->name('export.year');
+        });
+}
+
+if (config('gwl.commercial_module_enabled')) {
+    // Commercial (docs/23-module-commercial.md): monthly KPIs from the Detailed Billing Report each regional office uploads. The
+    // module and a commercial.* permission per screen; what a user reaches (their region from a regional office, else only their
+    // own district) is CommercialScope's, re-checked in every component, the exports and the services; out of reach is 404.
+    Route::middleware(['auth', 'active', 'module:commercial'])
+        ->prefix('commercial')
+        ->name('commercial.')
+        ->group(function () {
+            Route::get('/', [CommercialController::class, 'home'])->middleware('permission:commercial.view')->name('home');
+            Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.manage_targets')->name('targets');
         });
 }
 

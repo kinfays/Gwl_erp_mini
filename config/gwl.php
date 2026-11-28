@@ -107,6 +107,36 @@ return [
     // Whether Head Office staff (who hold Distribution access) may READ every region's district readings. Off by
     // default: Head Office then reaches only the Head Office district (normally nothing). Head Office never writes, either way.
     'distribution_head_office_reads_regions' => (bool) env('GWL_DISTRIBUTION_HEAD_OFFICE_READS_REGIONS', false),
+    // Commercial (docs/23-module-commercial.md): monthly KPI and performance analysis (Sales, Billing, Collection; targets,
+    // efficiency, rankings, debtors, customer growth, trends) built from the billing system's "Detailed Billing Report" that each
+    // regional office uploads. Off by default; when off the routes don't register and the module is hidden from navigation/Home.
+    'commercial_module_enabled' => (bool) env('GWL_COMMERCIAL_MODULE_ENABLED', false),
+    // Whether Head Office staff (who hold Commercial access) may READ every region. Off by default: Head Office then reaches
+    // nothing. Head Office never uploads or sets targets, either way.
+    'commercial_head_office_reads_regions' => (bool) env('GWL_COMMERCIAL_HEAD_OFFICE_READS_REGIONS', false),
+    // The upload (one month per file, xlsx only, streamed). Keep the size at or below PHP upload_max_filesize / post_max_size
+    // (the July 2026 Accra West file is 13.8 MB and 66,829 customers).
+    'commercial_upload_max_mb' => (int) env('GWL_COMMERCIAL_UPLOAD_MAX_MB', 40),
+    'commercial_upload_max_rows' => (int) env('GWL_COMMERCIAL_UPLOAD_MAX_ROWS', 200000),
+    // How long an uploaded workbook is kept on the private disk once read (php artisan commercial:prune-customers deletes it).
+    'commercial_staged_file_hours' => (int) env('GWL_COMMERCIAL_STAGED_FILE_HOURS', 24),
+    // A checked upload nobody published is discarded (and its customer rows removed) after this many days.
+    'commercial_pending_keep_days' => (int) env('GWL_COMMERCIAL_PENDING_KEEP_DAYS', 7),
+    // Customer rows (com_customer_months) are kept for this many months; the monthly figures (facts) are kept for ever.
+    'commercial_customer_months_keep' => (int) env('GWL_COMMERCIAL_CUSTOMER_MONTHS_KEEP', 36),
+    // Most rows one Excel / PDF download may hold (debtor and new-customer lists, route tables).
+    'commercial_export_max_rows' => (int) env('GWL_COMMERCIAL_EXPORT_MAX_ROWS', 20000),
+    'commercial_export_pdf_max_rows' => (int) env('GWL_COMMERCIAL_EXPORT_PDF_MAX_ROWS', 1500),
+    // Seconds the computed figures are cached (the key carries CommercialBooksVersion, so a publish, void or target change
+    // is seen at once).
+    'commercial_cache_seconds' => (int) env('GWL_COMMERCIAL_CACHE_SECONDS', 600),
+    // File district names that do not match an ERP district by name: "FILE NAME=ERP district name;OTHER=Other name".
+    // DistrictResolver also matches the parts of an ERP name written with a slash (file "KANESHIE" = "Kaneshie/ Awudome District").
+    'commercial_district_aliases' => collect(explode(';', (string) env('GWL_COMMERCIAL_DISTRICT_ALIASES', '')))
+        ->map(fn (string $pair) => array_map('trim', explode('=', $pair, 2)))
+        ->filter(fn (array $pair) => count($pair) === 2 && $pair[0] !== '' && $pair[1] !== '')
+        ->mapWithKeys(fn (array $pair) => [$pair[0] => $pair[1]])
+        ->all(),
     // Finance and Audit (payment vouchers prepared by Finance, acknowledged by Audit; docs/20-module-finance-audit.md): ONE flag
     // for both modules. Off by default; when off the routes don't register and both modules are hidden from navigation.
     'finance_audit_enabled' => (bool) env('GWL_FINANCE_AUDIT_ENABLED', false),

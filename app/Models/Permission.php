@@ -18,8 +18,8 @@ class Permission extends Model
     public const MODULE_VISITORS = 'visitors';
     public const MODULE_ASSETS = 'assets';
     public const MODULE_TRANSPORT = 'transport';
-    // The Commercial module was removed (migration 2026_11_26_000001_remove_commercial_module). The constant stays only
-    // because older, already-merged migrations read it; it is deliberately NOT in MODULES.
+    // Commercial was removed (2026_11_26_000001_remove_commercial_module) and rebuilt from zero on new com_* tables
+    // (docs/23-module-commercial.md). Older, already-merged migrations read this constant too.
     public const MODULE_COMMERCIAL = 'commercial';
     public const MODULE_HEALTH_SAFETY = 'health_safety';
     public const MODULE_BLOG = 'blog';
@@ -42,6 +42,7 @@ class Permission extends Model
         self::MODULE_FINANCE,
         self::MODULE_AUDIT,
         self::MODULE_DISTRIBUTION,
+        self::MODULE_COMMERCIAL,
     ];
 
     protected $fillable = [

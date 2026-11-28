@@ -188,6 +188,13 @@ class ErpNavigation
                 'route' => $this->safeRoute('distribution.home'),
             ],
             [
+                'slug' => Permission::MODULE_COMMERCIAL,
+                'title' => 'Commercial',
+                'short' => 'Commercial',
+                'icon_name' => 'chart-column',
+                'route' => $this->safeRoute('commercial.home'),
+            ],
+            [
                 'slug' => Permission::MODULE_FINANCE,
                 'title' => 'Finance',
                 'short' => 'Finance',
@@ -216,6 +223,7 @@ class ErpNavigation
                 Permission::MODULE_HEALTH_SAFETY => (bool) config('gwl.health_safety_module_enabled'),
                 Permission::MODULE_GWATER => (bool) config('gwl.gwater_module_enabled'),
                 Permission::MODULE_DISTRIBUTION => (bool) config('gwl.distribution_module_enabled'),
+                Permission::MODULE_COMMERCIAL => (bool) config('gwl.commercial_module_enabled'),
                 Permission::MODULE_FINANCE, Permission::MODULE_AUDIT => (bool) config('gwl.finance_audit_enabled'),
                 default => true,
             }
@@ -235,6 +243,7 @@ class ErpNavigation
             Permission::MODULE_HEALTH_SAFETY => $this->healthSafetySidebar($user),
             Permission::MODULE_GWATER => $this->gwaterSidebar($user),
             Permission::MODULE_DISTRIBUTION => $this->distributionSidebar($user),
+            Permission::MODULE_COMMERCIAL => $this->commercialSidebar($user),
             Permission::MODULE_FINANCE => $this->financeSidebar($user),
             Permission::MODULE_AUDIT => $this->auditSidebar($user),
             default => [],
@@ -1221,6 +1230,29 @@ class ErpNavigation
                 'icon_name' => 'clock',
                 'can' => $can('audit.manage_reminders'),
             ],
+        ];
+    }
+
+    /**
+     * Commercial (docs/23-module-commercial.md): each entry needs its own permission; the screens re-check them, and what a
+     * person reaches (their region, or only their district) is CommercialScope's. Uploads also need the regional-office test.
+     */
+    protected function commercialSidebar(User $user): array
+    {
+        $can = fn (string ...$slugs) => fn (User $currentUser) => $currentUser->hasRoles('super_admin')
+            || collect($slugs)->every(fn (string $slug) => $currentUser->hasPermission($slug));
+        $scope = app(\App\Services\Commercial\CommercialScope::class);
+
+        return [
+            ['label' => 'Overview', 'route' => 'commercial.home', 'active' => ['commercial.home'], 'icon' => $this->icon('dashboard'), 'icon_name' => 'layout-dashboard', 'can' => $can('commercial.view')],
+            ['label' => 'Districts', 'route' => 'commercial.districts', 'active' => ['commercial.districts', 'commercial.district'], 'icon' => $this->icon('list'), 'icon_name' => 'map-pin', 'can' => $can('commercial.view')],
+            ['label' => 'Where you stand', 'route' => 'commercial.rankings', 'active' => ['commercial.rankings'], 'icon' => $this->icon('list'), 'icon_name' => 'trophy', 'can' => $can('commercial.view')],
+            ['label' => 'Debtors and arrears', 'route' => 'commercial.debtors', 'active' => ['commercial.debtors'], 'icon' => $this->icon('list'), 'icon_name' => 'wallet', 'can' => $can('commercial.view', 'commercial.view_customers')],
+            ['label' => 'Customer growth', 'route' => 'commercial.growth', 'active' => ['commercial.growth'], 'icon' => $this->icon('list'), 'icon_name' => 'users', 'can' => $can('commercial.view', 'commercial.view_customers')],
+            ['label' => 'Trends and insights', 'route' => 'commercial.trends', 'active' => ['commercial.trends'], 'icon' => $this->icon('list'), 'icon_name' => 'trending-up', 'can' => $can('commercial.view')],
+            ['type' => 'section', 'label' => 'Regional office', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser) || $scope->mayManageTargets($currentUser)],
+            ['label' => 'Uploads', 'route' => 'commercial.uploads', 'active' => ['commercial.uploads'], 'icon' => $this->icon('list'), 'icon_name' => 'upload', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser)],
+            ['label' => 'Targets', 'route' => 'commercial.targets', 'active' => ['commercial.targets'], 'icon' => $this->icon('list'), 'icon_name' => 'target', 'can' => fn (User $currentUser) => $scope->mayManageTargets($currentUser)],
         ];
     }
 

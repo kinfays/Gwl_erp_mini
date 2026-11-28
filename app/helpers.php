@@ -71,16 +71,15 @@ if (! function_exists('dashboardModules')) {
                 'icon' => 'TR',
                 'route' => route('transport.home'),
             ],
-            // The Commercial module was removed; only its name stays, as an inert card for everyone (no route, no flag,
-            // no module access, no query). The view draws a card with 'placeholder' as a plain box, not a link.
-            [
+            // Commercial (docs/23-module-commercial.md), rebuilt from zero behind its own flag: monthly Sales, Billing and
+            // Collection against target, from the billing report each regional office uploads.
+            ...(config('gwl.commercial_module_enabled') ? [[
                 'slug' => 'commercial',
                 'title' => 'Commercial',
-                'description' => 'Coming soon',
+                'description' => 'Monthly sales, billing and collection against target, debtors and customer growth',
                 'icon' => 'CM',
-                'route' => null,
-                'placeholder' => true,
-            ],
+                'route' => route('commercial.home'),
+            ]] : []),
             ...(config('gwl.health_safety_module_enabled') ? [[
                 'slug' => 'health_safety',
                 'title' => 'Environmental Health and Safety',
@@ -137,7 +136,8 @@ if (! function_exists('dashboardModules')) {
         $visible = collect($allModules)->where('slug', 'leave');
         $allowedSlugs = $user->getAccessibleModules();
 
-        // Leave is for everyone and comes first; so is the Commercial name card (a placeholder that opens nothing), in its place.
+        // Leave is for everyone and comes first. A card marked 'placeholder' (none today) would be shown to everyone as a box
+        // that opens nothing.
         $visible = $visible->merge(
             collect($allModules)->filter(fn (array $module) => in_array($module['slug'], $allowedSlugs, true) || ($module['placeholder'] ?? false))
         );

@@ -50,5 +50,7 @@
         <env name="GWL_FINANCE_AUDIT_ENABLED" value="true"/>
         <env name="GWL_DISTRIBUTION_MODULE_ENABLED" value="true"/>
         <env name="GWL_DISTRIBUTION_HEAD_OFFICE_READS_REGIONS" value="false"/>
+        <env name="GWL_COMMERCIAL_MODULE_ENABLED" value="true"/>
+        <env name="GWL_COMMERCIAL_HEAD_OFFICE_READS_REGIONS" value="false"/>
     </php>
 </phpunit>

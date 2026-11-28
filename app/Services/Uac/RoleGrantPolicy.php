@@ -32,7 +32,14 @@ class RoleGrantPolicy
     public const HEAD_OFFICE_ROLES = ['admin', 'hr_headoffice', 'chief_manager'];
 
     /** Roles that only make sense for regional-office or district staff. */
-    public const REGIONAL_ROLES = ['hr_region', 'regional_chief_manager', 'district_manager', 'distribution_officer'];
+    public const REGIONAL_ROLES = ['hr_region', 'regional_chief_manager', 'district_manager', 'distribution_officer', 'commercial_officer'];
+
+    /**
+     * Roles that only make sense for staff based at a REGIONAL OFFICE (location_type Region, i.e. a "... Regional Office"
+     * district), not at an ordinary district nor at Head Office. The Regional Commercial Manager uploads and sets the targets
+     * of the whole region (docs/23-module-commercial.md); a Commercial Officer may also sit in a district (REGIONAL_ROLES).
+     */
+    public const REGIONAL_OFFICE_ROLES = ['regional_commercial_manager'];
 
     /**
      * Permission modules the anti-escalation rule compares: a role carrying any of these permissions can only be
@@ -358,14 +365,19 @@ class RoleGrantPolicy
     {
         $headOfficeOnly = in_array($role->name, self::HEAD_OFFICE_ROLES, true);
         $regionalOnly = in_array($role->name, self::REGIONAL_ROLES, true);
+        $regionalOfficeOnly = in_array($role->name, self::REGIONAL_OFFICE_ROLES, true);
 
-        if (! $headOfficeOnly && ! $regionalOnly) {
+        if (! $headOfficeOnly && ! $regionalOnly && ! $regionalOfficeOnly) {
             return null;
         }
 
         if (! $employee) {
             return "{$role->display_name} can only be given to staff with an employee record ("
-                .($headOfficeOnly ? 'Head Office' : 'regional or district').').';
+                .($headOfficeOnly ? 'Head Office' : ($regionalOfficeOnly ? 'regional office' : 'regional or district')).').';
+        }
+
+        if ($regionalOfficeOnly && $employee->location_type !== 'Region') {
+            return "{$role->display_name} can only be given to staff based at a regional office.";
         }
 
         if ($headOfficeOnly && $employee->location_type !== 'HeadOffice') {

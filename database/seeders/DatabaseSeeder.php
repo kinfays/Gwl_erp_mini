@@ -30,6 +30,7 @@ class DatabaseSeeder extends Seeder
             GwaterRolePermissionSeeder::class,
             FinanceAuditRolePermissionSeeder::class,
             DistributionRolePermissionSeeder::class,
+            CommercialRolePermissionSeeder::class,
             MdmStarterPolicySeeder::class,
             TransportSeeder::class,
             HolidaySeeder::class,

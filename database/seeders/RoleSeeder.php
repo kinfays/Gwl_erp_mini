@@ -32,6 +32,8 @@ class RoleSeeder extends Seeder
         'finance_manager',
         'audit_manager',
         'distribution_officer',
+        'regional_commercial_manager',
+        'commercial_officer',
     ];
 
     /** Roles whose definition only a super_admin may change and that can never be deleted (Role::$is_protected). */
@@ -64,6 +66,8 @@ class RoleSeeder extends Seeder
             'finance_manager',
             'audit_manager',
             'distribution_officer',
+            'regional_commercial_manager',
+            'commercial_officer',
             'secretary',
             'receptionist',
         ];
@@ -83,6 +87,8 @@ class RoleSeeder extends Seeder
                 'finance_manager' => 'Finance Manager',
                 'audit_manager' => 'Audit Manager',
                 'distribution_officer' => 'Distribution Officer',
+                'regional_commercial_manager' => 'Regional Commercial Manager',
+                'commercial_officer' => 'Commercial Officer',
                 default => Str::of($role)->replace('_', ' ')->title()->toString(),
             };
 
@@ -92,7 +98,7 @@ class RoleSeeder extends Seeder
                     'display_name' => $displayName,
                     'description' => $displayName.' system role',
                     // G-Water is a role the roles screen may edit (design section 6); the rest are system roles.
-                    'is_system' => ! in_array($role, ['g_water', 'finance_officer', 'audit_officer', 'finance_manager', 'audit_manager', 'distribution_officer'], true),
+                    'is_system' => ! in_array($role, ['g_water', 'finance_officer', 'audit_officer', 'finance_manager', 'audit_manager', 'distribution_officer', 'regional_commercial_manager', 'commercial_officer'], true),
                     'ict_assignable' => in_array($role, self::ICT_ASSIGNABLE, true),
                     'is_protected' => in_array($role, self::PROTECTED, true),
                 ]

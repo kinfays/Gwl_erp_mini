@@ -21,6 +21,7 @@ class ModuleAccessSeeder extends Seeder
                 Permission::MODULE_FINANCE,
                 Permission::MODULE_AUDIT,
                 Permission::MODULE_DISTRIBUTION,
+                Permission::MODULE_COMMERCIAL,
             ], true)
         ));
 
@@ -41,13 +42,15 @@ class ModuleAccessSeeder extends Seeder
             'finance_manager' => [Permission::MODULE_FINANCE],
             'audit_manager' => [Permission::MODULE_AUDIT],
             'distribution_officer' => [Permission::MODULE_DISTRIBUTION],
+            'regional_commercial_manager' => [Permission::MODULE_COMMERCIAL],
+            'commercial_officer' => [Permission::MODULE_COMMERCIAL],
             'hr_headoffice' => $hrModules,
             'hr_region' => $hrModules,
             'secretary' => [Permission::MODULE_LETTERS],
             'manager' => [Permission::MODULE_LEAVE, Permission::MODULE_STAFF, Permission::MODULE_LETTERS],
             'departmental_manager' => [Permission::MODULE_LEAVE, Permission::MODULE_STAFF, Permission::MODULE_LETTERS],
-            // Distribution: read-only, their own district (DistributionScope).
-            'district_manager' => [Permission::MODULE_LEAVE, Permission::MODULE_STAFF, Permission::MODULE_LETTERS, Permission::MODULE_DISTRIBUTION],
+            // Distribution and Commercial: read-only, their own district (DistributionScope, CommercialScope).
+            'district_manager' => [Permission::MODULE_LEAVE, Permission::MODULE_STAFF, Permission::MODULE_LETTERS, Permission::MODULE_DISTRIBUTION, Permission::MODULE_COMMERCIAL],
             'chief_manager' => [Permission::MODULE_LEAVE, Permission::MODULE_STAFF, Permission::MODULE_LETTERS],
             'regional_chief_manager' => [Permission::MODULE_LEAVE, Permission::MODULE_STAFF, Permission::MODULE_LETTERS],
             'managing_director' => [Permission::MODULE_LEAVE],

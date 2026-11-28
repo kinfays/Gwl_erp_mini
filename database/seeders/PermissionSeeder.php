@@ -166,6 +166,13 @@ class PermissionSeeder extends Seeder
                 'distribution.record_siv',
                 'distribution.export',
             ],
+            'commercial' => [
+                'commercial.view',
+                'commercial.view_customers',
+                'commercial.upload',
+                'commercial.manage_targets',
+                'commercial.export',
+            ],
         ];
 
         foreach ($permissions as $module => $slugs) {
@@ -173,6 +180,7 @@ class PermissionSeeder extends Seeder
                 $display = match ($slug) {
                     'staff.view_reports' => 'View Staff Reports',
                     'distribution.record_siv' => 'Record Supply Input Volumes',
+                    'commercial.upload' => 'Upload Billing Report',
                     default => Str::of($slug)
                         ->after('.')
                         ->replace('_', ' ')
