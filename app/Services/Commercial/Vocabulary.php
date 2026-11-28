@@ -73,9 +73,10 @@ class Vocabulary
 
     /**
      * Service category names, by code, as the billing system lists them. A code that is not here is shown as "Category <code>"
-     * (601 and 999 appear in files but their names were not given).
+     * (999 appears in files but its name was not given).
      */
     public const CATEGORIES = [
+        '601' => 'Vacant',
         '602' => 'Bulk supply free zones',
         '605' => 'Tanker service',
         '609' => 'Non residential',
