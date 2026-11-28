@@ -37,6 +37,8 @@ use App\Http\Controllers\Letters\LetterScanController;
 use App\Http\Controllers\Letters\TransmittalSheetController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\Staff\StaffController;
+use App\Http\Controllers\Distribution\DistributionController;
+use App\Http\Controllers\Distribution\DistributionExportController;
 use App\Http\Controllers\Finance\AuditController;
 use App\Http\Controllers\Finance\FinanceController;
 use App\Http\Controllers\Finance\FinanceExportController;
@@ -592,6 +594,27 @@ if (config('gwl.gwater_module_enabled')) {
             Route::get('/prices', [GwaterController::class, 'prices'])->middleware('permission:gwater.view')->name('prices');
             Route::get('/opening-balances', [GwaterController::class, 'opening'])->middleware('permission:gwater.record')->name('opening');
             Route::get('/reimbursements', [GwaterController::class, 'reimbursements'])->middleware('permission:gwater.view')->name('reimbursements');
+        });
+}
+
+if (config('gwl.distribution_module_enabled')) {
+    // Distribution (docs/22-module-distribution.md), Phase 1 Supply Input Volumes, recorded per DISTRICT: the module and a
+    // distribution.* permission per screen. Which districts a user reaches is DistributionScope's (the officer's region without
+    // Head Office or the regional office; a district manager's own district; Head Office read-only; super_admin all), re-checked
+    // in every component, the exports and the services; another district's record answers 404.
+    Route::middleware(['auth', 'active', 'module:distribution'])
+        ->prefix('distribution')
+        ->name('distribution.')
+        ->group(function () {
+            Route::get('/', [DistributionController::class, 'home'])->middleware('permission:distribution.view')->name('home');
+            Route::get('/districts/{district}', [DistributionController::class, 'district'])->whereNumber('district')->middleware('permission:distribution.view')->name('district');
+            Route::get('/export/month', [DistributionExportController::class, 'month'])
+                ->middleware(['permission:distribution.export', 'throttle:30,1'])
+                ->name('export.month');
+            Route::get('/export/districts/{district}', [DistributionExportController::class, 'year'])
+                ->whereNumber('district')
+                ->middleware(['permission:distribution.export', 'throttle:30,1'])
+                ->name('export.year');
         });
 }
 

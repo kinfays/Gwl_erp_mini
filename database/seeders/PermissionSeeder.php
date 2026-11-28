@@ -161,12 +161,18 @@ class PermissionSeeder extends Seeder
                 'audit.manage_reminders',
                 'audit.assign',
             ],
+            'distribution' => [
+                'distribution.view',
+                'distribution.record_siv',
+                'distribution.export',
+            ],
         ];
 
         foreach ($permissions as $module => $slugs) {
             foreach ($slugs as $slug) {
                 $display = match ($slug) {
                     'staff.view_reports' => 'View Staff Reports',
+                    'distribution.record_siv' => 'Record Supply Input Volumes',
                     default => Str::of($slug)
                         ->after('.')
                         ->replace('_', ' ')

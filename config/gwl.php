@@ -101,6 +101,12 @@ return [
     'gwater_waybill_photo_max_mb' => (int) env('GWL_GWATER_WAYBILL_PHOTO_MAX_MB', 5),
     // Most rows (all sheets together) one past-ledger import file may hold; the file is read into memory.
     'gwater_import_max_rows' => (int) env('GWL_GWATER_IMPORT_MAX_ROWS', 2000),
+    // Distribution (docs/22-module-distribution.md), Phase 1: Supply Input Volumes (monthly meter readings of every district,
+    // recorded by each regional office). Off by default; when off the routes don't register and the module is hidden from navigation.
+    'distribution_module_enabled' => (bool) env('GWL_DISTRIBUTION_MODULE_ENABLED', false),
+    // Whether Head Office staff (who hold Distribution access) may READ every region's district readings. Off by
+    // default: Head Office then reaches only the Head Office district (normally nothing). Head Office never writes, either way.
+    'distribution_head_office_reads_regions' => (bool) env('GWL_DISTRIBUTION_HEAD_OFFICE_READS_REGIONS', false),
     // Finance and Audit (payment vouchers prepared by Finance, acknowledged by Audit; docs/20-module-finance-audit.md): ONE flag
     // for both modules. Off by default; when off the routes don't register and both modules are hidden from navigation.
     'finance_audit_enabled' => (bool) env('GWL_FINANCE_AUDIT_ENABLED', false),

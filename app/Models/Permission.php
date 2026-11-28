@@ -26,6 +26,7 @@ class Permission extends Model
     public const MODULE_GWATER = 'gwater';
     public const MODULE_FINANCE = 'finance';
     public const MODULE_AUDIT = 'audit';
+    public const MODULE_DISTRIBUTION = 'distribution';
 
     public const MODULES = [
         self::MODULE_UAC,
@@ -40,6 +41,7 @@ class Permission extends Model
         self::MODULE_GWATER,
         self::MODULE_FINANCE,
         self::MODULE_AUDIT,
+        self::MODULE_DISTRIBUTION,
     ];
 
     protected $fillable = [

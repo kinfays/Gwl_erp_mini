@@ -181,6 +181,13 @@ class ErpNavigation
                 'route' => $this->safeRoute('gwater.home'),
             ],
             [
+                'slug' => Permission::MODULE_DISTRIBUTION,
+                'title' => 'Distribution',
+                'short' => 'Distribution',
+                'icon_name' => 'gauge',
+                'route' => $this->safeRoute('distribution.home'),
+            ],
+            [
                 'slug' => Permission::MODULE_FINANCE,
                 'title' => 'Finance',
                 'short' => 'Finance',
@@ -208,6 +215,7 @@ class ErpNavigation
             fn (array $def) => match ($def['slug']) {
                 Permission::MODULE_HEALTH_SAFETY => (bool) config('gwl.health_safety_module_enabled'),
                 Permission::MODULE_GWATER => (bool) config('gwl.gwater_module_enabled'),
+                Permission::MODULE_DISTRIBUTION => (bool) config('gwl.distribution_module_enabled'),
                 Permission::MODULE_FINANCE, Permission::MODULE_AUDIT => (bool) config('gwl.finance_audit_enabled'),
                 default => true,
             }
@@ -226,6 +234,7 @@ class ErpNavigation
             Permission::MODULE_TRANSPORT => $this->transportSidebar($user),
             Permission::MODULE_HEALTH_SAFETY => $this->healthSafetySidebar($user),
             Permission::MODULE_GWATER => $this->gwaterSidebar($user),
+            Permission::MODULE_DISTRIBUTION => $this->distributionSidebar($user),
             Permission::MODULE_FINANCE => $this->financeSidebar($user),
             Permission::MODULE_AUDIT => $this->auditSidebar($user),
             default => [],
@@ -1211,6 +1220,23 @@ class ErpNavigation
                 'icon' => $this->icon('grid'),
                 'icon_name' => 'clock',
                 'can' => $can('audit.manage_reminders'),
+            ],
+        ];
+    }
+
+    /** Distribution (docs/22-module-distribution.md): each entry needs its own permission; the screens re-check them. */
+    protected function distributionSidebar(User $user): array
+    {
+        $can = fn (string $slug) => fn (User $currentUser) => $currentUser->hasRoles('super_admin') || $currentUser->hasPermission($slug);
+
+        return [
+            [
+                'label' => 'Supply input volumes',
+                'route' => 'distribution.home',
+                'active' => ['distribution.home', 'distribution.district'],
+                'icon' => $this->icon('list'),
+                'icon_name' => 'gauge',
+                'can' => $can('distribution.view'),
             ],
         ];
     }

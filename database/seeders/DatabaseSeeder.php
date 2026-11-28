@@ -29,6 +29,7 @@ class DatabaseSeeder extends Seeder
             RegionalBlogRolePermissionSeeder::class,
             GwaterRolePermissionSeeder::class,
             FinanceAuditRolePermissionSeeder::class,
+            DistributionRolePermissionSeeder::class,
             MdmStarterPolicySeeder::class,
             TransportSeeder::class,
             HolidaySeeder::class,

@@ -32,7 +32,7 @@ class RoleGrantPolicy
     public const HEAD_OFFICE_ROLES = ['admin', 'hr_headoffice', 'chief_manager'];
 
     /** Roles that only make sense for regional-office or district staff. */
-    public const REGIONAL_ROLES = ['hr_region', 'regional_chief_manager', 'district_manager'];
+    public const REGIONAL_ROLES = ['hr_region', 'regional_chief_manager', 'district_manager', 'distribution_officer'];
 
     /**
      * Permission modules the anti-escalation rule compares: a role carrying any of these permissions can only be

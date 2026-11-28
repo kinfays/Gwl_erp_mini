@@ -95,6 +95,13 @@ if (! function_exists('dashboardModules')) {
                 'icon' => 'GW',
                 'route' => route('gwater.home'),
             ]] : []),
+            ...(config('gwl.distribution_module_enabled') ? [[
+                'slug' => 'distribution',
+                'title' => 'Distribution',
+                'description' => 'Monthly supply input volumes of every district',
+                'icon' => 'DS',
+                'route' => route('distribution.home'),
+            ]] : []),
             // Finance and Audit are one payment-voucher workflow shown through two modules, behind one flag.
             ...(config('gwl.finance_audit_enabled') ? [[
                 'slug' => 'finance',

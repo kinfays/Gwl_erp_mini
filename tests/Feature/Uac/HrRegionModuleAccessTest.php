@@ -51,6 +51,7 @@ class HrRegionModuleAccessTest extends TestCase
             Permission::MODULE_GWATER,
             Permission::MODULE_FINANCE,
             Permission::MODULE_AUDIT,
+            Permission::MODULE_DISTRIBUTION,
         ];
 
         $expectedModules = array_values(array_filter(

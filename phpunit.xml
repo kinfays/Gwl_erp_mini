@@ -48,5 +48,7 @@
         <env name="GWL_BLOG_VIEW_THROTTLE_MINUTES" value="30"/>
         <env name="GWL_GWATER_MODULE_ENABLED" value="true"/>
         <env name="GWL_FINANCE_AUDIT_ENABLED" value="true"/>
+        <env name="GWL_DISTRIBUTION_MODULE_ENABLED" value="true"/>
+        <env name="GWL_DISTRIBUTION_HEAD_OFFICE_READS_REGIONS" value="false"/>
     </php>
 </phpunit>
