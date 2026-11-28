@@ -13,9 +13,9 @@ management). See `APP_DOCUMENTATION.md` and `docs/` for a functional
 walkthrough of each module — this file is about how the code is put
 together, not what it does for end users.
 
-The **Commercial** module has been removed; only its name remains, as an inert "Coming soon" card on the Home screen
-(`dashboardModules()` in `app/helpers.php`). Migration `2026_11_26_000001_remove_commercial_module` drops its tables, permissions
-and roles; `Permission::MODULE_COMMERCIAL` stays only because older migrations read it (it is not in `Permission::MODULES`).
+The OLD **Commercial** module was removed by `2026_11_26_000001_remove_commercial_module` (its tables, data, permissions and roles
+are gone and are not restored) and REBUILT from zero on new `com_` tables: see the Commercial box below. Never reuse a
+`commercial_*` table name (the removal migration drops anything with that prefix).
 
 A **Health & Safety** module (incident reporting that replaces the four Microsoft Forms; later equipment, PPE and alerts, behind
 `GWL_HEALTH_SAFETY_MODULE_ENABLED`) is being built in phases; Phase 1 (sites, incident reporting end to end) is in. It is open to
@@ -90,6 +90,48 @@ A **Distribution** module (behind `GWL_DISTRIBUTION_MODULE_ENABLED`, default off
 - **`volume_supplied` is computed ONLY by `SivService::supplied()`** (bcmath `bcsub`, scale 3; never floats, no SQL twin, never in Blade, exports or counts; not mass-assignable). Volumes are `decimal(15,3)` strings; typed input is parsed and stored values are shown only by `Services/Distribution/Volume`. A district or month with no reading is "Not yet recorded" and totals of nothing are `null`, never 0. `ext-bcmath` is required in `composer.json`.
 - **Every reading write goes through `SivService`** (permission, scope 404, then `lockForUpdate` re-read of the district and reading inside the scope, authorise on that copy, the rule, one `AuditLog::record` of the reading id, `district_id`, period and field names only, never a volume or reason). The chain is per district: Initial = that district's previous Final (typed only on its first reading), Final >= Initial, a new month is exactly the month after the district's latest live one and not after the current month, only the district's latest month may be edited or voided (void needs a reason and frees the month through `live_period` = NULL; unique `(district_id, live_period)` since MySQL has no partial index). Edits carry `lock_version` (`SivConflictException`). Nothing is deleted. The month view's states and totals come only from `SivService::monthTable()`.
 - The `date` cast stores `Y-m-d 00:00:00` on SQLite: compare `period_month` with `whereDate()`. Exports (`distribution.export` AND `distribution.view`) are the month view of one region or the year of one district, through the shared `TitledReportExport`. `DistributionDemoSeeder` is local/testing only and not in `DatabaseSeeder`. `ModuleAccessSeeder` lists the module for `district_manager` (it resets every module of the roles it lists) and keeps HR roles out.
+
+A **Commercial** module (behind `GWL_COMMERCIAL_MODULE_ENABLED`, default off; roles `regional_commercial_manager` (RCOM) and `commercial_officer`, plus
+read-only `district_manager`; design and as-built notes: `docs/23-module-commercial.md`) is a monthly KPI analysis (Sales = `Consume` m3, Billing =
+`Month Total`, Collection = `Paid This Month`: actual, target, efficiency; routes, rankings, debtors, customer growth, trends) built from the billing
+system's "Detailed Billing Report" that each regional office uploads, ONE month of ONE region per file. Things that are easy to get wrong:
+- **Every definition is written once**: Private = category `611` only, meter/bill statuses, disconnected and the "none" dates (1900-01-01, 2000-01-01)
+  in `Services/Commercial/Vocabulary` (applied while the file is read and STORED: `is_private`, `meter_status`, `bill_status`, `is_disconnected`;
+  never re-derived in a query or Blade); efficiency, month / year-to-date targets, the region target (sum, blank unless every district with figures
+  that year has one) and every ratio ONLY in `CommercialKpiService`; who owes and the age of arrears ONLY in `ArrearsAgeService`; new / lost /
+  returned customers ONLY in `CustomerGrowthService`. **Efficiency is shown only on the Private view** (targets are Private only); a year with no
+  target has none (blank, never 0, never carried over). Arrears are balances above zero; a credit is never netted. Money is integer pesewas
+  (`Commercial\Money` is the one converter), volumes `decimal(15,3)` with bcmath (`Volume`/`Decimal`); a spreadsheet float is read back as text.
+- **Reach is decided only by `Services/Commercial/CommercialScope`, by where the person is BASED**: at a regional office (any holder of
+  `commercial.view` there, RCOM, a regional-office officer) = every commercial district of the region; at a normal district = that district only,
+  read-only; `district_manager` = own district only, always read-only (403 own region, 404 sibling); Head Office nothing unless
+  `GWL_COMMERCIAL_HEAD_OFFICE_READS_REGIONS`; `super_admin` all but picks a region to upload for. "Commercial districts" exclude the Head Office and
+  regional office districts BY NAME, only in `CommercialScope`. Out of reach = 404. Customer rows use exactly the same reach through
+  `CommercialScope::customers()` AND need `commercial.view_customers`. Upload needs `commercial.upload` AND the regional-office test
+  (`writesForRegion()`). The Livewire `ScopesCommercialByActor` trait (another separate scoping trait) only wraps it.
+- **Rankings are the ONE deliberate exception to district scoping**: `CommercialScope::peerDistricts()` (the viewer's own region) is used ONLY by
+  `RankingService::rankingPeers()`, which returns ONLY name, actual, target, efficiency, rank (and `is_you`) of the three KPIs, Private, one month:
+  never routes, balances, categories or customers. A test pins the columns.
+- **A route is ALWAYS district + 4-digit code** (`AMASAMAN 4601`): the same code is reused by different districts. Every table, query, screen and
+  export keys a route by `district_id` + `route_code`; never group, join or show by the code alone. File district names meet ERP districts ONLY in
+  `DistrictResolver` (aliases `GWL_COMMERCIAL_DISTRICT_ALIASES`, normalised name, one part of a slashed ERP name); an unmatched name blocks.
+- **`BillingUploadService` is the only writer** of `com_uploads`, `com_customer_months` and the fact tables (`com_route_facts`, `com_category_facts`,
+  `com_meter_facts`; model hook `ImmutableCommercialRow` refuses updates/deletes; purges are its plain queries), and **`analyze()` holds every rule
+  of the file**: columns by header NAME (spacer/merged columns), the `BILL PERIOD`/`REGION` filter cell (one month, not future, the uploader's
+  region), route subtotals reconciled (count with thousands comma, consume, month total, paid, balance due; 0.01), Month Total = charges, duplicate
+  accounts, blank names, formulas refused, caps. The file is streamed by `BillingFileReader` (OpenSpout read-only reader, first sheet) in the queued
+  job `ProcessBillingUpload` (**a queue worker is needed**; tests use `sync`); customer rows go in chunks of 1,000; a blocked file keeps no rows.
+  The upload is a plain multipart POST (`CommercialUploadController`), NOT a Livewire temporary upload (12 MB cap; a real month is 13.8 MB).
+  Publish is one transaction with `lockForUpdate` and replaces a live upload of the same region and month (voided `replaced`, facts kept, customer
+  rows purged); unique `(region_id, live_period)` with `live_period` NULL when not live. Nothing is deleted from `com_uploads`.
+- **Audit rows, logs, notices, export audit rows and upload problem messages never hold an account name or number, or an amount**: ids, periods and
+  counts only (problems name the route, the field and the sheet row). Targets are audited by field NAME, never value.
+- Facts are what the KPI screens read (`FactReader`, live uploads only); they never scan customer rows. Every cached payload is keyed by the reach
+  (`CommercialScope::keyFor()`), region, month, segment and `CommercialBooksVersion` (bumped after every publish, void and target change). Periods
+  are stored the way the `date` cast writes them (`Commercial\Period::db()`); compare with `whereDate()`. Retention: `commercial:prune-customers`
+  (daily while the flag is on, needs the scheduler) removes customer rows older than `gwl.commercial_customer_months_keep` (36) months, stale
+  unpublished uploads and staged files; facts are kept for ever. Exports go through the shared `TitledReportExport` / `exports.report-pdf`
+  (`commercial.export`; customer lists also `view_customers`).
 
 `docs/` is split by module and may drift; the Assets and Transport modules
 in particular were added after `APP_DOCUMENTATION.md` was last updated, so

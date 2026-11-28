@@ -28,6 +28,8 @@
             @if ($hasTargets)
                 @if ($values['target'] !== null)
                     Target {{ $fmt::kpi($kpi, $values['target'], true) }} a month
+                @elseif ($isTotal ?? false)
+                    No region target: not every district has one this year
                 @else
                     No target set for this year
                 @endif

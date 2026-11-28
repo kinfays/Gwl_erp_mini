@@ -31,6 +31,7 @@
                         'kpi' => $key,
                         'values' => $total['kpis'][$key],
                         'hasTargets' => $overview['has_targets'],
+                        'isTotal' => count($overview['districts']) > 1,
                         'note' => $key === 'collection' ? $kpi->collectionRatioSentence($total['collection_ratio']) : null,
                     ])
                 @endforeach

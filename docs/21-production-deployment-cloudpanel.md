@@ -685,7 +685,7 @@ Do **not** back up `vendor/`, `node_modules/`, `bootstrap/cache/`, `storage/fram
 The app **requires** a worker: the MDM jobs `ProcessAndroidNotification`, `SendMdmCommand`, `SyncMdmDevice`, plus queued notifications. Facts verified in the code:
 
 * **Every job uses the single `default` queue** (nothing calls `onQueue()` and no job sets `$queue`), so there are **no queue names** to configure; the worker must listen to `default`.
-* Job time limits: the Commercial import jobs that needed 7200 s have been removed; what is left is the MDM jobs (`$tries` 3) and queued notifications. This guide still uses `--timeout=7300` and `DB_QUEUE_RETRY_AFTER=7500` (**7500 > 7300**): generous now, and they can be lowered (VERIFY the MDM job timeouts first). `DB_QUEUE_RETRY_AFTER` must stay longer than the worker timeout.
+* Job time limits: the OLD Commercial import jobs that needed 7200 s were removed. The rebuilt Commercial module (docs/23-module-commercial.md) reads each uploaded Detailed Billing Report in `ProcessBillingUpload` (`$timeout` 1800 s, `$tries` 1; a 67,000-customer month takes a few minutes), next to the MDM jobs (`$tries` 3) and queued notifications. Keep `--timeout=7300` and `DB_QUEUE_RETRY_AFTER=7500` (**7500 > 7300**), or at least above 1800 s for Commercial. `DB_QUEUE_RETRY_AFTER` must stay longer than the worker timeout. The Commercial upload also needs PHP `upload_max_filesize` / `post_max_size` and Nginx `client_max_body_size` above `GWL_COMMERCIAL_UPLOAD_MAX_MB` (40 MB by default; a real month is about 14 MB).
 * While the site is in maintenance mode (`artisan down`) **workers do not run jobs**.
 * Run **two worker processes**, so one slow job does not hold up MDM commands and notices.
 
