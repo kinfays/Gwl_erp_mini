@@ -1,57 +1,57 @@
 <?php
 
-use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\ImportController;
 use App\Http\Controllers\Api\AndroidManagementWebhookController;
 use App\Http\Controllers\Assets\AssetAuditExportController;
 use App\Http\Controllers\Assets\AssetImportController;
 use App\Http\Controllers\Assets\AssetModuleController;
 use App\Http\Controllers\Assets\AssetsListExportController;
+use App\Http\Controllers\Assets\AssetSummaryExportController;
 use App\Http\Controllers\Assets\IssueReportsExportController;
 use App\Http\Controllers\Assets\MaintenanceExportController;
+use App\Http\Controllers\Assets\MdmEnterpriseController;
+use App\Http\Controllers\Assets\MdmModuleController;
 use App\Http\Controllers\Assets\NetworkListExportController;
 use App\Http\Controllers\Assets\PhonesListExportController;
 use App\Http\Controllers\Assets\RacksListExportController;
-use App\Http\Controllers\Assets\AssetSummaryExportController;
-use App\Http\Controllers\Assets\MdmEnterpriseController;
-use App\Http\Controllers\Assets\MdmModuleController;
 use App\Http\Controllers\Blog\BlogController;
 use App\Http\Controllers\Blog\BlogLikeController;
 use App\Http\Controllers\Blog\BlogMediaController;
-use App\Http\Controllers\HealthSafety\EquipmentController;
-use App\Http\Controllers\HealthSafety\ExportController;
-use App\Http\Controllers\HealthSafety\HealthSafetyModuleController;
-use App\Http\Controllers\HealthSafety\IncidentDocumentController;
-use App\Http\Controllers\HealthSafety\LabelController;
-use App\Http\Controllers\HealthSafety\PpeController;
-use App\Http\Controllers\Leave\LeaveApprovalsController;
-use App\Http\Controllers\Leave\LeaveCompulsoryController;
-use App\Http\Controllers\Leave\LeaveExportController;
-use App\Http\Controllers\Leave\LeaveHomeController;
-use App\Http\Controllers\Leave\LeaveLetterController;
-use App\Http\Controllers\Leave\LeaveHrAnalyticsController;
-use App\Http\Controllers\Leave\LeaveHrContactsController;
-use App\Http\Controllers\Letters\LetterRegisterExportController;
-use App\Http\Middleware\EnsureCanSignLetters;
-use App\Http\Controllers\Letters\LetterScanController;
-use App\Http\Controllers\Letters\TransmittalSheetController;
-use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\Staff\StaffController;
-use App\Http\Controllers\Distribution\DistributionController;
-use App\Http\Controllers\Distribution\DistributionExportController;
 use App\Http\Controllers\Commercial\CommercialController;
 use App\Http\Controllers\Commercial\CommercialExportController;
 use App\Http\Controllers\Commercial\CommercialUploadController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\Distribution\DistributionController;
+use App\Http\Controllers\Distribution\DistributionExportController;
 use App\Http\Controllers\Finance\AuditController;
 use App\Http\Controllers\Finance\FinanceController;
 use App\Http\Controllers\Finance\FinanceExportController;
 use App\Http\Controllers\Finance\FinancePrintController;
 use App\Http\Controllers\GWater\GwaterController;
 use App\Http\Controllers\GWater\GwaterExportController;
+use App\Http\Controllers\HealthSafety\EquipmentController;
+use App\Http\Controllers\HealthSafety\ExportController;
+use App\Http\Controllers\HealthSafety\HealthSafetyModuleController;
+use App\Http\Controllers\HealthSafety\IncidentDocumentController;
+use App\Http\Controllers\HealthSafety\LabelController;
+use App\Http\Controllers\HealthSafety\PpeController;
+use App\Http\Controllers\ImportController;
+use App\Http\Controllers\Leave\LeaveApprovalsController;
+use App\Http\Controllers\Leave\LeaveCompulsoryController;
+use App\Http\Controllers\Leave\LeaveExportController;
+use App\Http\Controllers\Leave\LeaveHomeController;
+use App\Http\Controllers\Leave\LeaveHrAnalyticsController;
+use App\Http\Controllers\Leave\LeaveHrContactsController;
+use App\Http\Controllers\Leave\LeaveLetterController;
+use App\Http\Controllers\Letters\LetterRegisterExportController;
+use App\Http\Controllers\Letters\LetterScanController;
+use App\Http\Controllers\Letters\TransmittalSheetController;
+use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\Staff\StaffController;
 use App\Http\Controllers\Transport\TransportExpenseExportController;
 use App\Http\Controllers\Transport\TransportModuleController;
 use App\Http\Controllers\UacController;
 use App\Http\Controllers\Visitors\VisitorExportController;
+use App\Http\Middleware\EnsureCanSignLetters;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -641,7 +641,9 @@ if (config('gwl.commercial_module_enabled')) {
                 ->whereIn('format', ['xlsx', 'pdf'])
                 ->middleware(['permission:commercial.export', 'throttle:30,1'])
                 ->name('export');
-            Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.manage_targets')->name('targets');
+            Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.view')->name('targets');
+            // Which service categories are Private, MDAs or Others (CategoryGroups): super_admin only.
+            Route::get('/category-groups', [CommercialController::class, 'categories'])->middleware('role:super_admin')->name('categories');
             Route::get('/uploads', [CommercialController::class, 'uploads'])->middleware('permission:commercial.upload')->name('uploads');
             Route::post('/uploads', [CommercialUploadController::class, 'store'])->middleware(['permission:commercial.upload', 'throttle:10,1'])->name('uploads.store');
         });

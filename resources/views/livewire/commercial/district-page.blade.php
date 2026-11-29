@@ -36,18 +36,21 @@
     @endif
 
     @include('livewire.commercial.partials.toolbar', ['picksRegion' => false])
+    @include('livewire.commercial.partials.partial-collection', ['partialCollection' => $payload['collection_partial'] ?? false])
 
     @if (! $payload || ! $row)
         <x-ui.empty-state icon="upload" title="No month has been uploaded yet." />
     @elseif (! $row['has_figures'])
         <x-ui.empty-state icon="map-pin" :title="$district->district_name.' has no figures for '.$monthLabel.'.'" description="The district did not appear in the billing report of this month." />
     @else
+        @include('livewire.commercial.partials.targets-notice', ['payload' => $payload])
         <section class="com-kpis dash-row" aria-label="The three headline figures of the district">
             @foreach (['sales', 'billing', 'collection'] as $key)
                 @include('livewire.commercial.partials.kpi-card', [
                     'kpi' => $key,
                     'values' => $row['kpis'][$key],
                     'hasTargets' => $targets,
+                    'segment' => $payload['segment'],
                     'note' => $key === 'collection' ? $kpi->collectionRatioSentence($row['collection_ratio']) : null,
                 ])
             @endforeach
@@ -61,7 +64,9 @@
                         <th scope="col" class="num">So far this year</th>
                         @if ($targets)
                             <th scope="col" class="num">Target so far</th>
-                            <th scope="col" class="num">Efficiency</th>
+                            <th scope="col" class="num">Efficiency so far</th>
+                            <th scope="col" class="num">Year's target</th>
+                            <th scope="col" class="num">Of the year's target</th>
                         @endif
                     </tr>
                 </x-slot:head>
@@ -73,12 +78,14 @@
                         @if ($targets)
                             <td class="num">{{ $values['ytd_target'] === null ? 'No target' : $fmt::kpi($key, $values['ytd_target']) }}</td>
                             <td class="num"><span class="com-tone-{{ $kpi->tone($values['ytd_efficiency']) ?? 'none' }}">{{ $fmt::percent($values['ytd_efficiency']) }}</span></td>
+                            <td class="num">{{ $values['year_target'] === null ? 'No target' : $fmt::kpi($key, $values['year_target']) }}</td>
+                            <td class="num">{{ $fmt::percent($values['year_share']) }}</td>
                         @endif
                     </tr>
                 @endforeach
             </x-ui.table>
             @if ($targets)
-                <div class="p-4"><p class="cell-muted">The target so far is the yearly target x the months uploaded / 12.</p></div>
+                <div class="p-4"><p class="cell-muted">The target so far is the monthly target x the months uploaded this year (a month never uploaded does not count). The year's target is the monthly target x 12.@if ($payload['efficiency_label']) Efficiency here is the {{ $payload['efficiency_label'] }}.@endif</p></div>
             @endif
         </x-ui.card>
 
@@ -87,9 +94,12 @@
                 @php
                     $points = collect($payload['series']);
                     $toNumber = fn ($value) => $value === null ? null : ($key === 'sales' ? (float) \App\Services\Commercial\Volume::normalise($value) : round(((int) $value) / 100, 2));
-                    $series = [['label' => 'Actual', 'data' => $points->map(fn ($p) => $toNumber($p[$key]))->all()]];
-                    if ($targets) {
-                        $series[] = ['label' => 'Target', 'data' => $points->map(fn ($p) => $toNumber($p[$key.'_target']))->all(), 'color' => 'series-4'];
+                    // Against the target, the All view shows Private + Government (what its Total target is measured on).
+                    $actualKey = $payload['segment'] === 'all' && $targets ? $key.'_measured' : $key;
+                    $series = [['label' => $payload['segment'] === 'all' && $targets ? 'Actual (Private + Government)' : 'Actual', 'data' => $points->map(fn ($p) => $toNumber($p[$actualKey]))->all()]];
+                    if ($targets && $points->contains(fn ($p) => $p[$key.'_target'] !== null)) {
+                        // The target is the same every month of the year: a flat line.
+                        $series[] = ['label' => 'Monthly target', 'data' => $points->map(fn ($p) => $toNumber($p[$key.'_target']))->all(), 'color' => 'series-4', 'line' => true];
                     }
                 @endphp
                 <x-ui.card :title="$label.' month by month'" wire:key="chart-{{ $key }}-{{ $context['month'] }}-{{ $segment }}">
@@ -125,7 +135,7 @@
                         <th scope="col" class="num">{!! $sortHeader('sales', 'Sales (m3)') !!}</th>
                         <th scope="col" class="num">{!! $sortHeader('billing', 'Billing (GH¢)') !!}</th>
                         <th scope="col" class="num">{!! $sortHeader('collection', 'Collection (GH¢)') !!}</th>
-                        <th scope="col" class="num">{!! $sortHeader('collection_ratio', 'Per GH¢ 100 billed') !!}</th>
+                        <th scope="col" class="num">{!! $sortHeader('collection_ratio', 'Collection ratio') !!}</th>
                         <th scope="col" class="num">{!! $sortHeader('share', 'Share of billing') !!}</th>
                         <th scope="col" class="num">{!! $sortHeader('owed', 'Owed (GH¢)') !!}</th>
                     </tr>
@@ -137,7 +147,7 @@
                         <td class="num">{{ $fmt::cell('sales', $route['figures']['sales']) }}</td>
                         <td class="num">{{ $fmt::cell('billing', $route['figures']['billing']) }}</td>
                         <td class="num">{{ $fmt::cell('collection', $route['figures']['collection']) }}</td>
-                        <td class="num">{{ $route['collection_ratio'] === null ? '-' : number_format($route['collection_ratio'] * 100, 0) }}</td>
+                        <td class="num">{{ $fmt::ratio($route['collection_ratio']) }}</td>
                         <td class="num">{{ $fmt::percent($route['share']) }}</td>
                         <td class="num">{{ $fmt::cell('billing', $route['figures']['owed']) }}</td>
                     </tr>
@@ -147,5 +157,10 @@
             </x-ui.table>
             <div class="p-4"><p class="cell-muted">Routes have no targets, so no efficiency. "Owed" adds up the balances above zero only; customers in credit are not netted off.</p></div>
         </x-ui.card>
+    @endif
+
+    {{-- Every group of the district, whichever group is on screen (it is the company report's layout). --}}
+    @if (! empty($payload['breakdown']) && $payload['breakdown']['total']['accounts'] > 0)
+        @include('livewire.commercial.partials.category-breakdown', ['breakdown' => $payload['breakdown'], 'scopeLabel' => $district->district_name.', '.$monthLabel])
     @endif
 </div>

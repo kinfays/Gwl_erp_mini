@@ -75,7 +75,7 @@ class CustomerGrowthService
                 $this->whereNew($new, $ctx);
 
                 foreach ($new->toBase()
-                    ->selectRaw('com_customer_months.district_id as d, com_customer_months.route_code as r, COUNT(*) as n, SUM(com_customer_months.month_total) as billing, SUM(com_customer_months.paid_this_month) as paid, SUM(CASE WHEN com_customer_months.paid_this_month > 0 THEN 1 ELSE 0 END) as payers, SUM(CASE WHEN com_customer_months.month_total <= 0 THEN 1 ELSE 0 END) as unbilled')
+                    ->selectRaw('com_customer_months.district_id as d, com_customer_months.route_code as r, COUNT(*) as n, SUM(com_customer_months.month_total) as billing, SUM('.CommercialKpiService::totalPaymentsSql().') as paid, SUM(CASE WHEN '.CommercialKpiService::totalPaymentsSql().' > 0 THEN 1 ELSE 0 END) as payers, SUM(CASE WHEN com_customer_months.month_total <= 0 THEN 1 ELSE 0 END) as unbilled')
                     ->groupBy('com_customer_months.district_id', 'com_customer_months.route_code')->get() as $g) {
                     foreach ([&$rows[(int) $g->d], &$routes[(int) $g->d.'|'.$g->r]] as &$target) {
                         $target ??= $blank;
@@ -101,7 +101,7 @@ class CustomerGrowthService
 
                 // Lost: in the previous uploaded month (its district and route then), not in this one.
                 $lost = $this->scope->customers($user)->where('com_customer_months.upload_id', $ctx['previous_upload_id']);
-                Vocabulary::applySegment($lost, $segment, 'com_customer_months.is_private');
+                CategoryGroups::applyToCustomers($lost, $segment);
 
                 if ($districtId) {
                     $lost->where('com_customer_months.district_id', $districtId);
@@ -218,7 +218,7 @@ class CustomerGrowthService
         $ids = array_values(array_filter($uploads, fn (string $key) => $key >= $start && $key <= $month && $key !== $ctx['first_month'], ARRAY_FILTER_USE_KEY));
 
         $query = $this->scope->customers($user)->whereIn('com_customer_months.upload_id', $ids === [] ? [0] : $ids);
-        Vocabulary::applySegment($query, Vocabulary::segment($segment), 'com_customer_months.is_private');
+        CategoryGroups::applyToCustomers($query, Vocabulary::segment($segment));
 
         if ($districtId) {
             $query->where('com_customer_months.district_id', $districtId);
@@ -231,14 +231,14 @@ class CustomerGrowthService
             ->whereIn('earlier.upload_id', array_values($uploads) ?: [0]));
 
         $live = array_values(array_filter($uploads, fn (string $key) => $key <= $month, ARRAY_FILTER_USE_KEY)) ?: [0];
-        $sum = fn (string $column) => DB::table('com_customer_months as sofar')
-            ->selectRaw('COALESCE(SUM(sofar.'.$column.'), 0)')
+        $sum = fn (string $expression) => DB::table('com_customer_months as sofar')
+            ->selectRaw('COALESCE(SUM('.$expression.'), 0)')
             ->whereColumn('sofar.account_no', 'com_customer_months.account_no')
             ->whereIn('sofar.upload_id', $live);
 
         $query->select('com_customer_months.*')
-            ->selectSub($sum('month_total'), 'billed_so_far')
-            ->selectSub($sum('paid_this_month'), 'paid_so_far');
+            ->selectSub($sum('sofar.month_total'), 'billed_so_far')
+            ->selectSub($sum(CommercialKpiService::totalPaymentsSql('sofar')), 'paid_so_far');
 
         $search = trim($search);
 
@@ -272,7 +272,7 @@ class CustomerGrowthService
     protected function current(User $user, array $ctx, string $segment, ?int $districtId): Builder
     {
         $query = $this->scope->customers($user)->where('com_customer_months.upload_id', $ctx['upload_id']);
-        Vocabulary::applySegment($query, $segment, 'com_customer_months.is_private');
+        CategoryGroups::applyToCustomers($query, $segment);
 
         if ($districtId) {
             $query->where('com_customer_months.district_id', $districtId);

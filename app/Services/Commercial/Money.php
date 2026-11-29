@@ -21,8 +21,9 @@ class Money
     }
 
     /**
-     * A typed amount (a target): "1,234,567.50" -> pesewas. Null for blank, negative, not a number, or more than two decimals
-     * (a fraction of a pesewa is a typing mistake, not something to round).
+     * A typed amount (a target): "1,234,567.50" or "1234567.5" -> pesewas. Null for blank, negative, not a number, misplaced
+     * thousands separators ("5,7,1") or more than two decimals (a fraction of a pesewa is a typing mistake, not something to
+     * round). Zero comes back as 0: whether zero is allowed is the caller's rule.
      */
     public static function fromTyped(mixed $cedis): ?int
     {
@@ -30,9 +31,9 @@ class Money
             return null;
         }
 
-        $text = str_replace([',', ' '], '', trim((string) $cedis));
+        $text = Decimal::typed($cedis, 2, 13);
 
-        if (! preg_match('/^\d{1,13}(\.\d{1,2})?$/', $text)) {
+        if ($text === null) {
             return null;
         }
 

@@ -6,6 +6,7 @@ use App\Livewire\Commercial\Concerns\PicksMonthAndSegment;
 use App\Livewire\Commercial\Concerns\ScopesCommercialByActor;
 use App\Livewire\Concerns\EnforcesModuleAccess;
 use App\Services\Commercial\ArrearsAgeService;
+use App\Services\Commercial\Vocabulary;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -92,6 +93,8 @@ class Debtors extends Component
             'context' => $context,
             'months' => $context['months'],
             'summary' => $month ? $arrears->districtSummary($this->actor(), $month, $this->segment, $districtId, $this->regionId) : null,
+            // The MDAs view: owed and age of arrears by category (620, 621, 622, ...), and who has not paid in 90 days.
+            'categorySummary' => $month && $this->segment === Vocabulary::MDA ? $arrears->categorySummary($this->actor(), $month, $this->segment, $districtId, $this->regionId) : null,
             'result' => $list,
             'detail' => $month && $this->account ? $arrears->account($this->actor(), (string) $this->account, $month, $this->regionId) : null,
             'districtChoices' => $this->scope()->districtsIn($this->actor(), $context['region_id'])->orderBy('district_name')->get(['districts.id', 'districts.district_name']),

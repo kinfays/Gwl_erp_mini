@@ -93,15 +93,40 @@ A **Distribution** module (behind `GWL_DISTRIBUTION_MODULE_ENABLED`, default off
 
 A **Commercial** module (behind `GWL_COMMERCIAL_MODULE_ENABLED`, default off; roles `regional_commercial_manager` (RCOM) and `commercial_officer`, plus
 read-only `district_manager`; design and as-built notes: `docs/23-module-commercial.md`) is a monthly KPI analysis (Sales = `Consume` m3, Billing =
-`Month Total`, Collection = `Paid This Month`: actual, target, efficiency; routes, rankings, debtors, customer growth, trends) built from the billing
+`Month Total`, Collection = **Total Payments**: actual, target, efficiency; routes, rankings, debtors, customer growth, trends) built from the billing
 system's "Detailed Billing Report" that each regional office uploads, ONE month of ONE region per file. Things that are easy to get wrong:
-- **Every definition is written once**: Private = category `611` only, meter/bill statuses, the account status codes (disconnected = `DISC`/`DISN`/`DISO`),
-  category names, and the "none" dates (1900-01-01, 2000-01-01)
-  in `Services/Commercial/Vocabulary` (applied while the file is read and STORED: `is_private`, `meter_status`, `bill_status`, `is_disconnected`;
-  never re-derived in a query or Blade); efficiency, month / year-to-date targets, the region target (sum, blank unless every district with figures
-  that year has one) and every ratio ONLY in `CommercialKpiService`; who owes and the age of arrears ONLY in `ArrearsAgeService`; new / lost /
-  returned customers ONLY in `CustomerGrowthService`. **Efficiency is shown only on the Private view** (targets are Private only); a year with no
-  target has none (blank, never 0, never carried over). Arrears are balances above zero; a credit is never netted. Money is integer pesewas
+- **Customer groups are PRIVATE | MDAs | OTHERS** (the company's "Revenue Summary Report By Category - With Grouping"; "All" is never stored, it
+  is the sum of the three) and **`Services/Commercial/CategoryGroups` is the ONLY mapping** of a category to its group and the only reader of
+  `com_category_groups`. Never hard-code `611` or a code list anywhere else (tests excepted): use `segmentOf()`, `label()` and, for customer rows,
+  `applyToCustomers()` (a sub-query; customer rows store no group). An unmapped or blank code is Others, shown "Unknown", and a WARNING (preview,
+  super_admin notice), never a block; a code in the table with `confirmed` false (not yet assigned) sits in Others silently. Only super_admin edits
+  the mapping (`CategoryGroups::save()`: audited by code and group names only, nothing deleted, bumps every region's books, queues
+  `RebuildCommercialFacts`). Facts carry `segment` (`private|mda|others`); `php artisan commercial:rebuild-facts` (`BillingUploadService::rebuildFacts()`,
+  live uploads only, totals checked per upload, idempotent) rebuilds them from the customer rows: run it after `migrate` and it runs after every
+  mapping change. `Vocabulary::segment()` normalises the switch (an old `?segment=others` still works). The `mda` group is labelled "Government
+  (MDAs)" in the switch and "Government" in narrow headings (`Vocabulary::SEGMENTS` / `SHORT_LABELS`).
+- **Targets are ONE monthly value per district, group (`private` | `mda`), KPI and year** in `com_district_monthly_targets` (`monthly_m3`
+  decimal(15,3) for sales, `monthly_pesewas` for money; unique `(district_id, segment, kpi, year)`; a blank is NO row, never 0). That value is the
+  target of EVERY month of the year: nothing is divided by 12 anywhere. **`Services/Commercial/TargetService` is the only writer**
+  (`commercial.manage_targets` + regional-office reach: the RCOM for their OWN region's districts, super_admin any; another region's district =
+  404; districts re-read in the actor's scope with `lockForUpdate`; zero/negative refused; ONE audit row per save with region, year and the NUMBER
+  of cells changed per group and KPI, never a value; bumps `CommercialBooksVersion`). Total = Private + Government only when BOTH exist (never a
+  partial sum, never stored), year's target = value x 12, both in `CommercialKpiService` (`segmentTarget()`, `totalTarget()`, `yearTarget()`,
+  `missingTargets()`). **Others is never part of any efficiency**: Others has no target; the All view shows everyone's actuals but its efficiency
+  is the Total one ((Private + Government actual) / Total target, `measured` / `others_excluded` in the row). The old yearly `com_targets` was NOT
+  converted (Private + Government combined, cannot be split) and is NEVER read (a test scans `app/` and the views); a later cleanup drops it.
+  Everyone with `commercial.view` reads the Targets screen (district users their own district); only the RCOM and super_admin get inputs.
+- **Collection = Total Payments = Paid This Month + Prev Month Payment + Offset Payment**, defined ONCE in `CommercialKpiService::totalPayments()`
+  and its SQL twin `totalPaymentsSql()` (customer-row queries). Rows read before the parts were kept have NULL parts and the upload is
+  `collection_partial` (said on screen and in exports) until the month is uploaded again; never guess the parts.
+- **Every definition is written once**: meter/bill statuses, the account status codes (disconnected = `DISC`/`DISN`/`DISO`) and the "none" dates
+  (1900-01-01, 2000-01-01) in `Services/Commercial/Vocabulary` (applied while the file is read and STORED: `meter_status`, `bill_status`, `is_disconnected`;
+  never re-derived in a query or Blade); efficiency, month / year-to-date targets (value x months with a live upload; "of the year's target" =
+  year to date / (value x 12)), the region target (sum, blank unless every district with figures that year has one, per group and for Total), the
+  category breakdown and every ratio ONLY in `CommercialKpiService`; who owes and the age of arrears (also by category, the MDAs
+  view) ONLY in `ArrearsAgeService`; new / lost /
+  returned customers ONLY in `CustomerGrowthService`. **Efficiency exists on the Private and Government (MDAs) views and, as the Total, on All;
+  never on Others**; a year with no target has none (blank, never 0, never carried over). Arrears are balances above zero; a credit is never netted. Money is integer pesewas
   (`Commercial\Money` is the one converter), volumes `decimal(15,3)` with bcmath (`Volume`/`Decimal`); a spreadsheet float is read back as text.
 - **Reach is decided only by `Services/Commercial/CommercialScope`, by where the person is BASED**: at a regional office (any holder of
   `commercial.view` there, RCOM, a regional-office officer) = every commercial district of the region; at a normal district = that district only,
@@ -111,7 +136,8 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
   `CommercialScope::customers()` AND need `commercial.view_customers`. Upload needs `commercial.upload` AND the regional-office test
   (`writesForRegion()`). The Livewire `ScopesCommercialByActor` trait (another separate scoping trait) only wraps it.
 - **Rankings are the ONE deliberate exception to district scoping**: `CommercialScope::peerDistricts()` (the viewer's own region) is used ONLY by
-  `RankingService::rankingPeers()`, which returns ONLY name, actual, target, efficiency, rank (and `is_you`) of the three KPIs, Private, one month:
+  `RankingService::rankingPeers()`, which returns ONLY name, actual, target, efficiency, rank (and `is_you`) of the three KPIs, ONE group (Private
+  default, Government, or Total = Private + Government; `?group=`), one month:
   never routes, balances, categories or customers. A test pins the columns.
 - **A route is ALWAYS district + 4-digit code** (`AMASAMAN 4601`): the same code is reused by different districts and is never added across them (only a repeat within the SAME district is one route). Every table, query, screen and
   export keys a route by `district_id` + `route_code`; never group, join or show by the code alone. File district names meet ERP districts ONLY in
@@ -128,7 +154,7 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
 - **Audit rows, logs, notices, export audit rows and upload problem messages never hold an account name or number, or an amount**: ids, periods and
   counts only (problems name the route, the field and the sheet row). Targets are audited by field NAME, never value.
 - Facts are what the KPI screens read (`FactReader`, live uploads only); they never scan customer rows. Every cached payload is keyed by the reach
-  (`CommercialScope::keyFor()`), region, month, segment and `CommercialBooksVersion` (bumped after every publish, void and target change). Periods
+  (`CommercialScope::keyFor()`), region, month, segment and `CommercialBooksVersion` (bumped after every publish, void and target save). Periods
   are stored the way the `date` cast writes them (`Commercial\Period::db()`); compare with `whereDate()`. Retention: `commercial:prune-customers`
   (daily while the flag is on, needs the scheduler) removes customer rows older than `gwl.commercial_customer_months_keep` (36) months, stale
   unpublished uploads and staged files; facts are kept for ever. Exports go through the shared `TitledReportExport` / `exports.report-pdf`

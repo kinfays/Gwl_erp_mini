@@ -3,11 +3,11 @@
 namespace App\Services\Commercial;
 
 use App\Models\ComCustomerMonth;
-use App\Models\ComUpload;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -63,7 +63,7 @@ class ArrearsAgeService
             return null;
         }
 
-        $days = (int) Period::month($month)->endOfMonth()->startOfDay()->diffInDays(\Illuminate\Support\Carbon::parse(substr($lastPayDate, 0, 10))->startOfDay(), false);
+        $days = (int) Period::month($month)->endOfMonth()->startOfDay()->diffInDays(Carbon::parse(substr($lastPayDate, 0, 10))->startOfDay(), false);
 
         return max(0, -$days);
     }
@@ -145,7 +145,7 @@ class ArrearsAgeService
     protected function listQuery(User $user, array $context, string $segment, ?int $districtId, string $list, string $search): Builder
     {
         $query = $this->scope->customers($user)->where('com_customer_months.upload_id', (int) ($context['upload_id'] ?? 0));
-        Vocabulary::applySegment($query, Vocabulary::segment($segment), 'com_customer_months.is_private');
+        CategoryGroups::applyToCustomers($query, Vocabulary::segment($segment));
 
         if ($districtId) {
             $query->where('com_customer_months.district_id', $districtId);
@@ -153,11 +153,11 @@ class ArrearsAgeService
 
         match ($list) {
             'stopped' => $query
-                ->where('com_customer_months.paid_this_month', '<=', 0)
+                ->whereRaw(CommercialKpiService::totalPaymentsSql().' <= 0')
                 ->whereExists(fn ($sub) => $sub->from('com_customer_months as prev')
                     ->whereColumn('prev.account_no', 'com_customer_months.account_no')
                     ->where('prev.upload_id', (int) ($context['previous_upload_id'] ?? 0))
-                    ->where('prev.paid_this_month', '>', 0)),
+                    ->whereRaw(CommercialKpiService::totalPaymentsSql('prev').' > 0')),
             'disconnected' => $query->where('com_customer_months.is_disconnected', true)->where('com_customer_months.balance_due', '>', 0),
             default => $query->where('com_customer_months.balance_due', '>', 0),
         };
@@ -209,7 +209,7 @@ class ArrearsAgeService
                 'meter_status' => (string) $row->meter_status,
                 'balance' => $balance,
                 'last_bill' => (int) $row->month_total,
-                'paid' => (int) $row->paid_this_month,
+                'paid' => $this->payments($row),
                 'last_pay_date' => $row->last_pay_date ? substr((string) $row->getRawOriginal('last_pay_date'), 0, 10) : null,
                 'days' => $days,
                 'band' => $this->band($days),
@@ -288,6 +288,16 @@ class ArrearsAgeService
         return ['months' => $run, 'at_least' => true, 'needs_history' => false];
     }
 
+    /** Total Payments of one customer row (CommercialKpiService::totalPayments()). */
+    protected function payments(object $row): int
+    {
+        return CommercialKpiService::totalPayments(
+            (int) $row->paid_this_month,
+            $row->prev_month_payment === null ? null : (int) $row->prev_month_payment,
+            $row->offset_payment === null ? null : (int) $row->offset_payment,
+        );
+    }
+
     // ------------------------------------------------------------------ district totals
 
     /**
@@ -296,6 +306,20 @@ class ArrearsAgeService
      */
     public function districtSummary(User $user, string $month, string $segment, ?int $districtId = null, int|string|null $region = null): array
     {
+        return $this->summary($user, $month, $segment, $districtId, $region, 'district');
+    }
+
+    /**
+     * The same figures per service category instead of per district (the MDAs view: who in 620, 621, 622, ... owes, and for
+     * how long). Rows are labelled by CategoryGroups and kept in the company report's order.
+     */
+    public function categorySummary(User $user, string $month, string $segment, ?int $districtId = null, int|string|null $region = null): array
+    {
+        return $this->summary($user, $month, $segment, $districtId, $region, 'category');
+    }
+
+    protected function summary(User $user, string $month, string $segment, ?int $districtId, int|string|null $region, string $by): array
+    {
         $context = $this->context($user, $month, $region);
         $segment = Vocabulary::segment($segment);
 
@@ -303,11 +327,11 @@ class ArrearsAgeService
             return ['districts' => [], 'total' => null, 'history_months' => 0];
         }
 
-        $key = 'commercial:arrears:'.md5($this->scope->keyFor($user).'|'.$context['region_id'].'|'.$month.'|'.$segment.'|'.$districtId.'|'.CommercialBooksVersion::fingerprint([$context['region_id']]));
+        $key = 'commercial:arrears:'.$by.':'.md5($this->scope->keyFor($user).'|'.$context['region_id'].'|'.$month.'|'.$segment.'|'.$districtId.'|'.CommercialBooksVersion::fingerprint([$context['region_id']]));
 
-        return Cache::remember($key, max(1, (int) config('gwl.commercial_cache_seconds', 600)), function () use ($user, $context, $segment, $districtId) {
+        return Cache::remember($key, max(1, (int) config('gwl.commercial_cache_seconds', 600)), function () use ($user, $context, $segment, $districtId, $by) {
             $query = $this->scope->customers($user)->where('com_customer_months.upload_id', $context['upload_id']);
-            Vocabulary::applySegment($query, $segment, 'com_customer_months.is_private');
+            CategoryGroups::applyToCustomers($query, $segment);
 
             if ($districtId) {
                 $query->where('com_customer_months.district_id', $districtId);
@@ -319,11 +343,11 @@ class ArrearsAgeService
             $unbilledOwing = [];
 
             $query->toBase()
-                ->select(['com_customer_months.district_id', 'com_customer_months.account_no', 'com_customer_months.balance_due', 'com_customer_months.month_total', 'com_customer_months.last_pay_date'])
+                ->select(['com_customer_months.district_id', 'com_customer_months.service_category', 'com_customer_months.account_no', 'com_customer_months.balance_due', 'com_customer_months.month_total', 'com_customer_months.last_pay_date'])
                 ->orderBy('com_customer_months.id')
-                ->chunk(5000, function ($rows) use (&$sums, &$unbilledOwing, $month) {
+                ->chunk(5000, function ($rows) use (&$sums, &$unbilledOwing, $month, $by) {
                     foreach ($rows as $row) {
-                        $d = (int) $row->district_id;
+                        $d = $by === 'category' ? CategoryGroups::normalise($row->service_category) : (int) $row->district_id;
                         $s = &$sums[$d];
                         $s ??= ['owed' => 0, 'owing' => 0, 'credit' => 0, 'bands' => array_fill_keys(array_keys(self::BANDS), 0), 'band_accounts' => array_fill_keys(array_keys(self::BANDS), 0), 'days_weight' => '0', 'days_balance' => 0, 'months_weight' => '0', 'months_balance' => 0];
                         $balance = (int) $row->balance_due;
@@ -375,13 +399,20 @@ class ArrearsAgeService
             $rows = [];
             $total = null;
 
+            $order = array_flip(array_keys(CategoryGroups::map()));
+
             foreach ($sums as $d => $s) {
-                $row = $this->summaryRow($d, $districts[$d] ?? 'District', $s);
-                $rows[] = $row;
+                $rows[] = $by === 'category'
+                    ? ['code' => (string) $d, 'segment' => CategoryGroups::segmentOf((string) $d)] + $this->summaryRow(0, CategoryGroups::label((string) $d), $s)
+                    : $this->summaryRow((int) $d, $districts[$d] ?? 'District', $s);
                 $total = $total === null ? $s : $this->mergeSums($total, $s);
             }
 
-            usort($rows, fn ($a, $b) => strcmp($a['name'], $b['name']));
+            if ($by === 'category') {
+                usort($rows, fn ($a, $b) => [$order[$a['code']] ?? PHP_INT_MAX, $a['code']] <=> [$order[$b['code']] ?? PHP_INT_MAX, $b['code']]);
+            } else {
+                usort($rows, fn ($a, $b) => strcmp($a['name'], $b['name']));
+            }
 
             return ['districts' => $rows, 'total' => $total ? $this->summaryRow(0, 'Total', $total) : null, 'history_months' => $context['history_months']];
         });
@@ -397,6 +428,9 @@ class ArrearsAgeService
             'credit' => $s['credit'],
             'bands' => $s['bands'],
             'band_accounts' => $s['band_accounts'],
+            // Owing accounts with no payment in the last 90 days (91-180, over 180, never paid) and what they owe.
+            'no_payment_90' => $s['band_accounts']['91_180'] + $s['band_accounts']['over_180'] + $s['band_accounts']['never'],
+            'no_payment_90_owed' => $s['bands']['91_180'] + $s['bands']['over_180'] + $s['bands']['never'],
             'avg_days' => $s['days_balance'] > 0 ? (float) Decimal::round(bcdiv($s['days_weight'], (string) $s['days_balance'], 6), 0) : null,
             'avg_months_owed' => $s['months_balance'] > 0 ? (float) Decimal::round(bcdiv($s['months_weight'], (string) $s['months_balance'], 6), 1) : null,
         ];
@@ -444,7 +478,7 @@ class ArrearsAgeService
                 'month' => Period::key($row->period_month),
                 'route_code' => (string) $row->route_code,
                 'bill' => (int) $row->month_total,
-                'paid' => (int) $row->paid_this_month,
+                'paid' => $this->payments($row),
                 'balance' => (int) $row->balance_due,
                 'bill_status' => (string) $row->bill_status,
                 'meter_status' => (string) $row->meter_status,

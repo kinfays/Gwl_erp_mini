@@ -110,46 +110,45 @@
                     @endif
 
                     @if (! empty($preview['districts']))
+                        @php
+                            // A preview read before the groups (private_* keys only) still shows its Private figures.
+                            $group = fn (array $row, string $segment, string $key) => $row['segments'][$segment][$key] ?? ($segment === 'private' ? ($row['private_'.$key] ?? null) : null);
+                            $cell = fn ($value, string $key) => $value === null ? '-' : ($key === 'volume' ? $volume($value) : ($key === 'accounts' ? number_format($value) : $money($value)));
+                            $columns = [['private', 'accounts', 'Private customers'], ['private', 'volume', 'Private sales (m3)'], ['private', 'billing', 'Private billing (GH¢)'], ['private', 'collection', 'Private collection (GH¢)'], ['mda', 'accounts', 'MDA customers'], ['mda', 'billing', 'MDA billing (GH¢)'], ['mda', 'collection', 'MDA collection (GH¢)'], ['others', 'accounts', 'Other customers'], ['others', 'collection', 'Other collection (GH¢)']];
+                        @endphp
                         <x-ui.table label="Preview of the month by district" :sticky="false" class="dash-row">
                             <x-slot:head>
                                 <tr>
                                     <th scope="col">District</th>
                                     <th scope="col" class="num">Routes</th>
                                     <th scope="col" class="num">Customers</th>
-                                    <th scope="col" class="num">Private customers</th>
-                                    <th scope="col" class="num">Private sales (m3)</th>
-                                    <th scope="col" class="num">Private billing (GH¢)</th>
-                                    <th scope="col" class="num">Private collection (GH¢)</th>
+                                    @foreach ($columns as [$segmentKey, $key, $heading])
+                                        <th scope="col" class="num">{{ $heading }}</th>
+                                    @endforeach
                                     <th scope="col" class="num">All billing (GH¢)</th>
                                     <th scope="col" class="num">All collection (GH¢)</th>
                                 </tr>
                             </x-slot:head>
-                            @foreach ($preview['districts'] as $row)
-                                <tr>
+                            @foreach (array_merge($preview['districts'], [['name' => 'Whole file', 'district_id' => -1, 'is_total' => true] + $preview['totals']]) as $row)
+                                <tr @class(['font-semibold' => $row['is_total'] ?? false])>
                                     <th scope="row">{{ $row['name'] }} @if (! $row['district_id']) <x-ui.badge tone="danger">not matched</x-ui.badge> @endif</th>
                                     <td class="num">{{ number_format($row['routes']) }}</td>
                                     <td class="num">{{ number_format($row['accounts']) }}</td>
-                                    <td class="num">{{ number_format($row['private_accounts']) }}</td>
-                                    <td class="num">{{ $volume($row['private_volume']) }}</td>
-                                    <td class="num">{{ $money($row['private_billing']) }}</td>
-                                    <td class="num">{{ $money($row['private_collection']) }}</td>
+                                    @foreach ($columns as [$segmentKey, $key, $heading])
+                                        <td class="num">{{ $cell($group($row, $segmentKey, $key), $key) }}</td>
+                                    @endforeach
                                     <td class="num">{{ $money($row['billing']) }}</td>
                                     <td class="num">{{ $money($row['collection']) }}</td>
                                 </tr>
                             @endforeach
-                            @php $t = $preview['totals']; @endphp
-                            <tr class="font-semibold">
-                                <th scope="row">Whole file</th>
-                                <td class="num">{{ number_format($t['routes']) }}</td>
-                                <td class="num">{{ number_format($t['accounts']) }}</td>
-                                <td class="num">{{ number_format($t['private_accounts']) }}</td>
-                                <td class="num">{{ $volume($t['private_volume']) }}</td>
-                                <td class="num">{{ $money($t['private_billing']) }}</td>
-                                <td class="num">{{ $money($t['private_collection']) }}</td>
-                                <td class="num">{{ $money($t['billing']) }}</td>
-                                <td class="num">{{ $money($t['collection']) }}</td>
-                            </tr>
                         </x-ui.table>
+                        <p class="cell-muted dash-row">Groups are those of the company's Revenue Summary Report By Category (Commercial > the "What is in ...?" note). Collection is Total Payments: Paid This Month + Prev Month Payment + Offset Payment.</p>
+                        @if (! empty($preview['unmapped']))
+                            <x-ui.alert tone="info" role="status" class="dash-row">
+                                Not in a category group, counted under Others as Unknown:
+                                {{ implode(', ', array_map(fn ($u) => ($u['code'] === '' ? 'blank' : $u['code']).' ('.number_format($u['accounts']).' '.\Illuminate\Support\Str::plural('customer', $u['accounts']).')', $preview['unmapped'])) }}.
+                            </x-ui.alert>
+                        @endif
                     @endif
 
                     <div class="flex flex-wrap gap-3 dash-row">

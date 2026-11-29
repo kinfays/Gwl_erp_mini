@@ -7,8 +7,10 @@ use App\Models\AuditLog;
 use App\Models\ComCustomerMonth;
 use App\Models\ComRouteFact;
 use App\Models\ComUpload;
+use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\Volume;
 use DateTimeImmutable;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -38,11 +40,12 @@ class BillingUploadTest extends CommercialTestCase
         $this->assertSame('Customer 100000000001', $row->account_name, 'account names are stored: the module shows who owes');
         $this->assertSame($this->amasaman->id, (int) $row->district_id);
         $this->assertSame('4601', $row->route_code);
-        $this->assertTrue((bool) $row->is_private);
+        $this->assertSame('611', $row->service_category);
+        $this->assertSame('private', CategoryGroups::segmentOf($row->service_category), 'the group is looked up, never stored on the customer row');
         $this->assertSame(10800, (int) $row->month_total, 'pesewas');
         $this->assertSame('10.000', Volume::normalise($row->consume));
         $this->assertSame('2026-07-15', substr((string) $row->last_pay_date, 0, 10));
-        $this->assertFalse((bool) ComCustomerMonth::query()->where('account_no', '100000000003')->value('is_private'), 'only 611 is Private');
+        $this->assertSame('others', CategoryGroups::segmentOf(ComCustomerMonth::query()->where('account_no', '100000000003')->value('service_category')), '651 Reconnection Fee is Others');
 
         $this->assertSame(0, $this->scope()->routeFacts($rcom)->count(), 'nothing counts until it is published');
         $this->assertSame(0, $this->scope()->customers($rcom)->count());
@@ -181,7 +184,7 @@ class BillingUploadTest extends CommercialTestCase
         $this->assertCount(2, $routes);
         $this->assertSame(2, (int) $routes->firstWhere('district_id', $this->amasaman->id)->accounts);
         $this->assertSame(1, (int) $routes->firstWhere('district_id', $this->sowutuom->id)->accounts);
-        $this->assertSame(2, ComCustomerMonth::query()->where('route_code', '4601')->where('district_id', $this->amasaman->id)->where('is_private', true)->count());
+        $this->assertSame(2, CategoryGroups::applyToCustomers(ComCustomerMonth::query()->where('route_code', '4601')->where('district_id', $this->amasaman->id), 'private')->count());
     }
 
     public function test_the_data_sheet_is_read_when_the_document_map_comes_first(): void
@@ -244,7 +247,7 @@ class BillingUploadTest extends CommercialTestCase
         try {
             $this->uploads()->publish($this->rcom(), $ashanti->id);
             $this->fail('another region');
-        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+        } catch (ModelNotFoundException) {
             $this->assertSame(ComUpload::PENDING, $ashanti->fresh()->status);
         }
     }

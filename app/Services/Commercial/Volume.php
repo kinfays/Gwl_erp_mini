@@ -29,13 +29,9 @@ class Volume
             return null;
         }
 
-        $text = str_replace([',', ' '], '', trim((string) $value));
+        $text = Decimal::typed($value, 3, 12);
 
-        if (! preg_match('/^\d{1,12}(\.\d{1,3})?$/', $text)) {
-            return null;
-        }
-
-        return bcadd($text, '0', 3);
+        return $text === null ? null : bcadd($text, '0', 3);
     }
 
     public static function add(mixed $a, mixed $b): string
@@ -64,6 +60,18 @@ class Volume
     public static function cell(mixed $value): float|string
     {
         return $value === null ? '' : (float) self::normalise($value);
+    }
+
+    /** For a target input box: thousands separators, trailing zeros dropped ("57104.480" -> "57,104.48"). */
+    public static function typedText(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        $text = Decimal::format(self::normalise($value), 3);
+
+        return rtrim(rtrim($text, '0'), '.');
     }
 
     /** For an input box (no thousands separator, trailing zeros dropped). */

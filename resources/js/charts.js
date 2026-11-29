@@ -193,6 +193,24 @@ function buildConfig(config, labels, series) {
             };
         }
 
+        // A reference line over bars (e.g. a target that is the same every month): `line: true` on the series.
+        if (item.line && ! horizontal) {
+            return {
+                type: 'line',
+                label: item.label,
+                data: item.data || [],
+                borderColor: base,
+                backgroundColor: base,
+                borderWidth: 2,
+                borderDash: [6, 4],
+                fill: false,
+                tension: 0,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                order: -1,
+            };
+        }
+
         const perPoint = (Array.isArray(item.colors) && item.colors.length > 0) || (config.colorMap && series.length === 1);
 
         return {

@@ -24,9 +24,9 @@ class RankingsTrendsAndPruneTest extends CommercialTestCase
 
         // Monthly billing: Amasaman 216, Sowutuom 208, Odorkor 108. Targets make Amasaman and Odorkor 100 %, Sowutuom 50 %.
         app(TargetService::class)->save($rcom, $this->accraWest->id, 2026, [
-            $this->amasaman->id => ['billing' => '2592'],
-            $this->sowutuom->id => ['billing' => '4992'],
-            $this->odorkor->id => ['billing' => '1296'],
+            $this->amasaman->id => ['private' => ['billing' => '216']],
+            $this->sowutuom->id => ['private' => ['billing' => '416']],
+            $this->odorkor->id => ['private' => ['billing' => '108']],
         ]);
 
         $manager = $this->districtManager('DM001', $this->sowutuom);

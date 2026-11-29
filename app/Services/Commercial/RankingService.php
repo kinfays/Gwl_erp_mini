@@ -6,8 +6,9 @@ use App\Models\Region;
 use App\Models\User;
 
 /**
- * "Where you stand" (docs/23-module-commercial.md section 5.4): the districts of the viewer's region ranked on Private
- * efficiency for sales, billing and collection, one month.
+ * "Where you stand" (docs/23-module-commercial.md section 5.4): the districts of the viewer's region ranked on the efficiency
+ * of one group (Private by default, Government, or Total = Private + Government) for sales, billing and collection, one
+ * month.
  *
  * rankingPeers() is the ONE deliberate exception to district scoping: a district user sees the peer districts of their own
  * region (CommercialScope::peerDistricts()), and gets ONLY name, actual, target, efficiency and rank of the three KPIs
@@ -20,25 +21,37 @@ class RankingService
 {
     public const COLUMNS = ['name', 'actual', 'target', 'efficiency', 'rank', 'is_you'];
 
+    /** The groups a ranking can be on; the key is the request value, `all` is the Total (Private + Government). */
+    public const GROUPS = [Vocabulary::PRIVATE => 'Private', Vocabulary::MDA => 'Government', Vocabulary::ALL => 'Total'];
+
+    /** A request value -> one of GROUPS (anything else, and Others, is Private). */
+    public static function group(?string $value): string
+    {
+        $value = Vocabulary::segment($value);
+
+        return array_key_exists($value, self::GROUPS) ? $value : Vocabulary::PRIVATE;
+    }
+
     public function __construct(
         protected CommercialScope $scope,
         protected CommercialKpiService $kpi,
     ) {}
 
     /**
-     * @return array{month: string, region_name: string|null, kpis: array<string, array{rows: list<array{name: string, actual: string|int|null, target: string|int|null, efficiency: float|null, rank: int|null, is_you: bool}>, sentence: string|null, unranked: int}>}
+     * @return array{month: string, group: string, region_name: string|null, kpis: array<string, array{rows: list<array{name: string, actual: string|int|null, target: string|int|null, efficiency: float|null, rank: int|null, is_you: bool}>, sentence: string|null, unranked: int}>}
      */
-    public function rankingPeers(User $user, string $month, int|string|null $region = null): array
+    public function rankingPeers(User $user, string $month, int|string|null $region = null, ?string $group = null): array
     {
+        $group = self::group($group);
         $peers = $this->scope->peerDistricts($user, $region)->orderBy('district_name')->get(['districts.id', 'districts.district_name', 'districts.region_id']);
         $regionId = (int) ($peers->first()?->region_id ?? 0);
         $own = $this->scope->ownDistrictId($user);
 
         if ($peers->isEmpty()) {
-            return ['month' => $month, 'region_name' => null, 'kpis' => []];
+            return ['month' => $month, 'group' => $group, 'region_name' => null, 'kpis' => []];
         }
 
-        $payload = $this->kpi->peerKpis($regionId, $peers->pluck('district_name', 'id')->all(), $month);
+        $payload = $this->kpi->peerKpis($regionId, $peers->pluck('district_name', 'id')->all(), $month, $group);
         $kpis = [];
 
         foreach (CommercialKpiService::KPIS as $key => $label) {
@@ -48,7 +61,8 @@ class RankingService
                 $values = $row['kpis'][$key];
                 $rows[] = [
                     'name' => $row['name'],
-                    'actual' => $values['actual'],
+                    // The Total ranking shows Private + Government, the figure its efficiency is measured on.
+                    'actual' => $group === Vocabulary::ALL ? $values['measured'] : $values['actual'],
                     'target' => $values['target'],
                     'efficiency' => $values['efficiency'],
                     'rank' => null,
@@ -90,12 +104,12 @@ class RankingService
                 'sentence' => $mine
                     ? ($mine['rank'] !== null
                         ? 'You are '.$this->ordinal($mine['rank']).' of '.$ranked.' on '.strtolower($label).'.'
-                        : 'Your district has no '.strtolower($label).' target this year, so it is shown by its actual only.')
+                        : 'Your district has no '.self::GROUPS[$group].' '.strtolower($label).' target this year, so it is shown by its actual only.')
                     : null,
             ];
         }
 
-        return ['month' => $month, 'region_name' => Region::query()->whereKey($regionId)->value('region_name'), 'kpis' => $kpis];
+        return ['month' => $month, 'group' => $group, 'region_name' => Region::query()->whereKey($regionId)->value('region_name'), 'kpis' => $kpis];
     }
 
     public function ordinal(int $n): string

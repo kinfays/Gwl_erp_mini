@@ -80,6 +80,41 @@
                 </x-ui.card>
             @endif
 
+            @if ($categorySummary && $categorySummary['total'])
+                @php $ct = $categorySummary['total']; @endphp
+                <x-ui.card title="Government (MDAs): who owes, by category" :padded="false" class="dash-row">
+                    <div class="p-4">
+                        <p>
+                            <strong>{{ number_format($ct['no_payment_90']) }}</strong> MDA {{ $ct['no_payment_90'] === 1 ? 'account owes' : 'accounts owe' }} with no payment in the last 90 days (GH¢ {{ $money($ct['no_payment_90_owed']) }} of GH¢ {{ $money($ct['owed']) }} owed).
+                            <button type="button" class="link" wire:click="$set('list', 'top20')">See the top 20 debtors</button>
+                            or <a class="link" href="{{ route('commercial.trends', ['month' => $context['month'], 'segment' => 'mda']) }}">the MDAs' collection ratio month by month</a>.
+                        </p>
+                    </div>
+                    <x-ui.table label="MDAs owed amount and age of arrears by category" :sticky="false">
+                        <x-slot:head>
+                            <tr>
+                                <th scope="col">Category</th>
+                                <th scope="col" class="num">Customers owing</th>
+                                <th scope="col" class="num">Owed (GH¢)</th>
+                                <th scope="col" class="num">No payment in 90 days</th>
+                                <th scope="col" class="num">Average days since payment</th>
+                                <th scope="col" class="num">Months of bills owed</th>
+                            </tr>
+                        </x-slot:head>
+                        @foreach (array_merge($categorySummary['districts'], [$ct + ['code' => 'total']]) as $row)
+                            <tr wire:key="mda-cat-{{ $row['code'] ?? 'total' }}" @class(['font-semibold' => ($row['code'] ?? '') === 'total'])>
+                                <th scope="row">{{ $row['name'] === 'Total' ? 'MDAs total' : $row['name'] }}</th>
+                                <td class="num">{{ number_format($row['owing']) }}</td>
+                                <td class="num">{{ $money($row['owed']) }}</td>
+                                <td class="num">{{ number_format($row['no_payment_90']) }}<div class="cell-muted">GH¢ {{ $money($row['no_payment_90_owed']) }}</div></td>
+                                <td class="num">{{ $row['avg_days'] === null ? '-' : number_format($row['avg_days']) }}</td>
+                                <td class="num">{{ $row['avg_months_owed'] === null ? '-' : number_format($row['avg_months_owed'], 1) }}</td>
+                            </tr>
+                        @endforeach
+                    </x-ui.table>
+                </x-ui.card>
+            @endif
+
             <x-ui.card :title="$lists[$list]" :padded="false" class="dash-row">
                 <div class="p-4 com-toolbar">
                     @if ($districtChoices->count() > 1)

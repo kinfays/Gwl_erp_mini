@@ -27,8 +27,12 @@ class CommercialExportService
             'title' => 'Commercial overview by district',
             'meta' => ['Region' => (string) $context['region_name'], 'Month' => Period::label(Period::fromKey($month)), 'Customers' => Vocabulary::segmentLabel($overview['segment'])],
             'row_count' => count($overview['districts']),
-            'notes' => $this->notes($overview['has_targets']),
-            'tables' => [$this->districtTable('Districts', $overview)],
+            'notes' => array_merge($this->notes($overview['segment']), ($overview['collection_partial'] ?? false) ? ['This month\'s collection excludes prior-month and offset payments (it was read before they were kept).'] : []),
+            'tables' => array_merge(
+                [$this->districtTable('Districts', $overview)],
+                ($grid = $this->kpi->groupGrid($user, $month, $region)) ? $this->groupTables($grid) : [],
+                ($breakdown = $this->kpi->breakdown($user, $month, $region)) ? [$this->breakdownTable($breakdown)] : [],
+            ),
             'file' => ['region' => (string) $context['region_name'], 'period' => $month],
         ];
     }
@@ -47,7 +51,7 @@ class CommercialExportService
                 [$label, $this->number($key, $values['actual'])],
                 $targets ? [$this->number($key, $values['target']), $this->percent($values['efficiency'])] : [],
                 [$this->number($key, $values['ytd_actual'])],
-                $targets ? [$this->number($key, $values['ytd_target']), $this->percent($values['ytd_efficiency'])] : [],
+                $targets ? [$this->number($key, $values['ytd_target']), $this->percent($values['ytd_efficiency']), $this->number($key, $values['year_target']), $this->percent($values['year_share'])] : [],
             );
         }
 
@@ -74,27 +78,29 @@ class CommercialExportService
             'title' => 'Commercial figures of a district',
             'meta' => ['District' => $district->district_name, 'Region' => (string) $district->region?->region_name, 'Month' => Period::label(Period::fromKey($month)), 'Customers' => Vocabulary::segmentLabel($payload['segment'])],
             'row_count' => count($routeRows),
-            'notes' => array_merge($this->notes($targets), ['A route is the district and its code: the same code in another district is another route.', 'Routes have no targets, so no efficiency.']),
-            'tables' => [
+            'notes' => array_merge($this->notes($payload['segment']), ['A route is the district and its code: the same code in another district is another route.', 'Routes have no targets, so no efficiency.']),
+            'tables' => array_merge([
                 [
                     'title' => 'Month and year to date',
-                    'headings' => array_merge(['Figure', 'This month'], $targets ? ['Target this month', 'Efficiency %'] : [], ['Year to date'], $targets ? ['Target to date', 'Efficiency to date %'] : []),
+                    'headings' => array_merge(['Figure', 'This month'], $targets ? [$this->targetWord($payload['segment']).' this month', 'Efficiency %'] : [], ['Year to date'], $targets ? ['Target to date', 'Efficiency to date %', 'Year\'s target (x12)', 'Of the year\'s target %'] : []),
                     'rows' => $kpiRows,
                 ],
+                $this->districtGroupTable($user, $district, $month),
                 [
                     'title' => 'Routes',
-                    'headings' => ['Route', 'Code', 'Customers', 'Sales (m3)', 'Billing (GH¢)', 'Collection (GH¢)', 'Collected per GH¢ 100 billed', 'Share of billing %', 'Owed (GH¢)'],
+                    'headings' => ['Route', 'Code', 'Customers', 'Sales (m3)', 'Billing (GH¢)', 'Collection (GH¢)', 'Collection ratio %', 'Share of billing %', 'Owed (GH¢)'],
                     'rows' => $routeRows,
                 ],
-            ],
+            ], $payload['breakdown'] ? [$this->breakdownTable($payload['breakdown'])] : []),
             'file' => ['region' => $district->district_name, 'period' => $month],
         ];
     }
 
     /** Rankings: only what RankingService::rankingPeers() gives (name, actual, target, efficiency, rank). */
-    public function rankings(User $user, string $month, int|string|null $region): array
+    public function rankings(User $user, string $month, int|string|null $region, ?string $group = null): array
     {
-        $ranking = app(RankingService::class)->rankingPeers($user, $month, $region);
+        $ranking = app(RankingService::class)->rankingPeers($user, $month, $region, $group);
+        $groupLabel = RankingService::GROUPS[$ranking['group']];
         $tables = [];
         $count = 0;
 
@@ -106,15 +112,15 @@ class CommercialExportService
             }
 
             $count = max($count, count($rows));
-            $tables[] = ['title' => $label, 'headings' => ['Rank', 'District', $label.' ('.CommercialKpiService::UNITS[$key].')', 'Target this month', 'Efficiency %'], 'rows' => $rows];
+            $tables[] = ['title' => $label, 'headings' => ['Rank', 'District', $label.', '.$groupLabel.' ('.CommercialKpiService::UNITS[$key].')', 'Target this month', 'Efficiency %'], 'rows' => $rows];
         }
 
         return [
             'title' => 'Where the districts stand',
-            'meta' => ['Region' => (string) $ranking['region_name'], 'Month' => Period::label(Period::fromKey($month)), 'Customers' => 'Private (611)'],
+            'meta' => ['Region' => (string) $ranking['region_name'], 'Month' => Period::label(Period::fromKey($month)), 'Ranked on' => $ranking['group'] === Vocabulary::ALL ? 'Total (Private + Government (MDAs))' : Vocabulary::segmentLabel($ranking['group'])],
             'row_count' => $count,
             'notes' => [
-                'Districts are ranked on Private efficiency: the actual against the monthly target (yearly target / 12).',
+                'Districts are ranked on '.$groupLabel.' efficiency: the actual against the month\'s target (one monthly value for every month of the year).'.($ranking['group'] === Vocabulary::ALL ? ' Total = Private + Government; Others is not included.' : ''),
                 'Districts with the same efficiency share a rank. A district without a target is listed by its actual only, without a rank.',
             ],
             'tables' => $tables,
@@ -140,7 +146,7 @@ class CommercialExportService
                 ($names[$row['district_id']] ?? '').' '.$row['route_code'],
                 $row['category_label'],
                 $row['status_label'],
-                \App\Services\Commercial\Vocabulary::METER_STATUSES[$row['meter_status']] ?? $row['meter_status'],
+                Vocabulary::METER_STATUSES[$row['meter_status']] ?? $row['meter_status'],
                 Money::cell($row['balance']),
                 Money::cell($row['last_bill']),
                 $row['months_owed'] ?? '-',
@@ -208,6 +214,39 @@ class CommercialExportService
         ];
     }
 
+    /** The category breakdown (CommercialKpiService::breakdown()), laid out like the company report: three blocks and a report total. */
+    protected function breakdownTable(array $breakdown): array
+    {
+        $line = fn (string $label, string $code, array $c) => [
+            $label,
+            $code,
+            $c['accounts'],
+            Volume::cell($c['sales']),
+            Money::cell($c['billing']),
+            Money::cell($c['collection']),
+            $c['collection_ratio'] === null ? '-' : round($c['collection_ratio'] * 100, 2),
+            Money::cell($c['owed']),
+            Money::cell($c['closing']),
+        ];
+        $rows = [];
+
+        foreach ($breakdown['blocks'] as $block) {
+            foreach ($block['rows'] as $row) {
+                $rows[] = $line($row['label'], $row['code'], $row);
+            }
+
+            $rows[] = $line(strtoupper($block['label']).' TOTAL', '', $block['total']);
+        }
+
+        $rows[] = $line('REPORT TOTAL', '', $breakdown['total']);
+
+        return [
+            'title' => 'By category',
+            'headings' => ['Category', 'Code', 'Customers', 'Volume (m3)', 'Billing (GH¢)', 'Collection (GH¢)', 'Collection ratio %', 'Owed (GH¢)', 'Closing balance (GH¢)'],
+            'rows' => $rows,
+        ];
+    }
+
     /** The districts table of an overview payload (also the rankings' and trends' layout). */
     protected function districtTable(string $title, array $overview): array
     {
@@ -243,23 +282,106 @@ class CommercialExportService
             $headings[] = $heading;
 
             if ($targets) {
-                $headings[] = $heading.' target';
-                $headings[] = 'Efficiency %';
+                $headings[] = $heading.' '.strtolower($this->targetWord($overview['segment'])).' a month';
+                $headings[] = ($overview['segment'] === Vocabulary::ALL ? 'Total efficiency' : 'Efficiency').' %';
             }
         }
 
-        $headings[] = 'Collected per GH¢ 100 billed';
+        $headings[] = 'Collection ratio %';
 
         return ['title' => $title, 'headings' => $headings, 'rows' => $rows];
     }
 
+    /**
+     * Private | Government | Total tables, one per KPI (CommercialKpiService::groupGrid()): actual, monthly target and
+     * efficiency of each district and the region total. Total is Private + Government; Others never appears.
+     *
+     * @return list<array>
+     */
+    protected function groupTables(array $grid): array
+    {
+        $tables = [];
+        $labels = ['private' => 'Private', 'mda' => 'Government (MDAs)', 'all' => 'Total'];
+
+        foreach (CommercialKpiService::KPIS as $key => $label) {
+            $headings = ['District'];
+
+            foreach ($labels as $segment => $name) {
+                array_push($headings, $name.' actual', $name.' target a month', $name.' efficiency %');
+            }
+
+            $rows = [];
+
+            foreach ($grid['kpis'][$key] as $row) {
+                $line = [$row['name']];
+
+                foreach (array_keys($labels) as $segment) {
+                    $cell = $row['cells'][$segment];
+                    array_push($line, $this->number($key, $cell['actual']), $this->number($key, $cell['target']), $this->percent($cell['efficiency']));
+                }
+
+                $rows[] = $line;
+            }
+
+            $tables[] = ['title' => $label.' by group ('.CommercialKpiService::UNITS[$key].')', 'headings' => $headings, 'rows' => $rows];
+        }
+
+        return $tables;
+    }
+
+    /** One district's Private | Government | Total figures for the month (three CommercialKpiService::district() payloads). */
+    protected function districtGroupTable(User $user, District $district, string $month): array
+    {
+        $labels = ['private' => 'Private', 'mda' => 'Government (MDAs)', 'all' => 'Total'];
+        $rows = [];
+        $payloads = [];
+
+        foreach (array_keys($labels) as $segment) {
+            $payloads[$segment] = $this->kpi->district($user, $district, $month, $segment)['districts'][0] ?? null;
+        }
+
+        foreach (CommercialKpiService::KPIS as $key => $label) {
+            $line = [$label];
+
+            foreach (array_keys($labels) as $segment) {
+                $values = $payloads[$segment]['kpis'][$key] ?? null;
+                array_push($line,
+                    $this->number($key, $values ? ($segment === Vocabulary::ALL ? $values['measured'] : $values['actual']) : null),
+                    $this->number($key, $values['target'] ?? null),
+                    $this->percent($values['efficiency'] ?? null),
+                );
+            }
+
+            $rows[] = $line;
+        }
+
+        $headings = ['Figure'];
+
+        foreach ($labels as $name) {
+            array_push($headings, $name.' actual', $name.' target a month', $name.' efficiency %');
+        }
+
+        return ['title' => 'By group (Total = Private + Government)', 'headings' => $headings, 'rows' => $rows];
+    }
+
+    /** "Target", or "Total target" on the All view. */
+    protected function targetWord(string $segment): string
+    {
+        return $segment === Vocabulary::ALL ? 'Total target' : 'Target';
+    }
+
     /** @return list<string> */
-    protected function notes(bool $targets): array
+    protected function notes(string $segment): array
     {
         return array_values(array_filter([
-            'Private means service category 611 only; Others is every other category.',
-            $targets ? 'Targets are for Private customers only. The monthly target is the yearly target divided by 12; efficiency is the actual against it.' : 'Targets and efficiency are for Private customers only, so this view shows actual figures and ratios.',
-            'Sales are the volume billed (m3); billing is the Month Total; collection is Paid This Month.',
+            'Customers are grouped as in the company\'s Revenue Summary Report By Category: Private, Government (MDAs) and Others (All is the three together).',
+            match ($segment) {
+                Vocabulary::OTHERS => 'Others has no targets and no efficiency, so this view shows actual figures and ratios.',
+                Vocabulary::ALL => 'All shows every customer, Others included. Its target and efficiency are the Total (Private + Government); Others is not included in them.',
+                default => 'Each district has one monthly target per figure and group for the year: the target of every month. The year\'s target is that value x 12. Efficiency is the actual against the month\'s target.',
+            },
+            'Total = Private + Government (MDAs), only when both targets exist.',
+            'Sales are the volume billed (m3); billing is the Month Total; collection is Total Payments (Paid This Month + Prev Month Payment + Offset Payment).',
             '"-" means no figure (not zero).',
         ]));
     }

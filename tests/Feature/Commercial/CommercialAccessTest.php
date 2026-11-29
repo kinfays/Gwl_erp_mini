@@ -55,7 +55,7 @@ class CommercialAccessTest extends CommercialTestCase
     {
         $this->actingAs($this->rcom())->get(route('commercial.home'))->assertOk();
         $this->actingAs($this->rcom())->get(route('commercial.targets'))->assertOk();
-        $this->actingAs($this->officer())->get(route('commercial.targets'))->assertForbidden();
+        $this->actingAs($this->officer())->get(route('commercial.targets'))->assertOk(); // read-only: everyone with commercial.view reads the targets
         $this->actingAs($this->districtManager('DM001', $this->sowutuom))->get(route('commercial.home'))->assertOk();
 
         // Without the module, the module middleware sends them back to the dashboard (the app-wide behaviour).
@@ -64,11 +64,11 @@ class CommercialAccessTest extends CommercialTestCase
         $sidebar = collect(app(ErpNavigation::class)->build($this->districtManager('DM001', $this->sowutuom), 'commercial')['sidebar'])->pluck('label')->all();
         $this->assertContains('Overview', $sidebar);
         $this->assertNotContains('Uploads', $sidebar);
-        $this->assertNotContains('Targets', $sidebar);
+        $this->assertContains('Monthly targets', $sidebar, 'everyone reads the targets of their reach');
 
         $sidebar = collect(app(ErpNavigation::class)->build($this->rcom(), 'commercial')['sidebar'])->pluck('label')->all();
         $this->assertContains('Uploads', $sidebar);
-        $this->assertContains('Targets', $sidebar);
+        $this->assertContains('Monthly targets', $sidebar);
     }
 
     public function test_the_flag_defaults_to_off_and_hides_the_module(): void

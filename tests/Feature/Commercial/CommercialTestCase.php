@@ -8,6 +8,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\Commercial\BillingUploadService;
+use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\CommercialScope;
 use Database\Seeders\CommercialRolePermissionSeeder;
 use DateTimeImmutable;
@@ -40,6 +41,8 @@ abstract class CommercialTestCase extends TransportTestCase
         Carbon::setTestNow('2026-11-28 09:00:00');
         Storage::fake('local');
         $this->seed(CommercialRolePermissionSeeder::class);
+        // The category groups come from the migration; forget a map a previous test read.
+        CategoryGroups::flush();
 
         $this->amasaman = District::query()->create(['region_id' => $this->accraWest->id, 'district_name' => 'Amasaman District']);
         $this->darkuman = District::query()->create(['region_id' => $this->accraWest->id, 'district_name' => 'Darkuman/ Gbawe District']);
@@ -134,7 +137,7 @@ abstract class CommercialTestCase extends TransportTestCase
             ->route('AMASAMAN', '4601', [
                 BillingWorkbook::customer('100000000001'),
                 BillingWorkbook::customer('100000000002', ['paid_this_month' => 0, 'last_pay_date' => new DateTimeImmutable('2026-03-01')]),
-                BillingWorkbook::customer('100000000003', ['service_category' => '612', 'account_name' => 'Others Ltd']),
+                BillingWorkbook::customer('100000000003', ['service_category' => '651', 'account_name' => 'Others Ltd']),
             ])
             ->route('SOWUTUOM', '4601', [
                 BillingWorkbook::customer('200000000001', ['consume' => 20, 'water_charge' => 200]),

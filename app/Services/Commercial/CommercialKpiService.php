@@ -10,12 +10,22 @@ use Illuminate\Support\Facades\Cache;
 /**
  * The ONLY place for Commercial efficiency, month / year-to-date targets and ratios (docs/23-module-commercial.md section 2).
  *
- *  - Targets apply to Private only: a yearly target per district per KPI; month target = annual / 12.
- *  - Efficiency = actual / monthly target x 100, shown ONLY on the Private view. A year with no target has none (blank, not 0,
- *    never carried over from another year).
- *  - Year to date compares the months uploaded so far with annual x months uploaded / 12.
- *  - The region target is the sum of its districts' targets, blank unless every district with figures that year has one.
+ *  - Targets (TargetService, the only writer): ONE monthly value per district, group (Private, Government = `mda`), KPI and
+ *    year. The target of ANY month of the year is that value (monthTarget()); nothing is ever divided by 12. None if blank.
+ *  - Total (Private + Government) target = the sum, only when both exist (totalTarget()); otherwise blank, and the screens
+ *    say which one is missing (missingTargets()). Never stored.
+ *  - Year target = the monthly value x 12 (yearTarget()), per group and Total, with the same blank rules.
+ *  - Efficiency = actual / that month's target x 100 (efficiency()), per group, and for Total (Private actual + Government
+ *    actual) / Total target. Null on a missing or zero target. Others is never part of any efficiency: the All view shows
+ *    the actuals of everything but its efficiency is the Total one (Vocabulary::TOTAL_EFFICIENCY_LABEL), with the Others
+ *    amount left out given alongside (`others_excluded`).
+ *  - Year to date = the actuals of the months of the year with a live upload, against the monthly value x the number of those
+ *    months (a month never uploaded does not count against the district). Of the year's target = year to date / (value x 12).
+ *  - The region monthly target is the sum of its districts' values, blank unless every district with figures that year has
+ *    one (per group and for Total): regionTarget().
+ *  - Collection = Total Payments (Paid This Month + Prev Month Payment + Offset Payment): totalPayments() / totalPaymentsSql().
  *  - Collection ratio = collection / billing (separate from efficiency). Every ratio is null on a zero denominator.
+ *  - The groups (Private, MDAs, Others) come from CategoryGroups.
  *
  * Sales are m3 (decimal strings, bcmath); billing and collection are integer pesewas.
  */
@@ -99,20 +109,29 @@ class CommercialKpiService
             $row = $payload['districts'][0] ?? null;
             $uploads = $this->facts->liveMonths($regionId);
             $year = (int) substr($month, 0, 4);
-            $annual = $this->targets->forYear([$district->id], $year)[$district->id];
+            $stored = $this->targets->forYear([$district->id], $year)[$district->id];
             $hasTargets = Vocabulary::hasTargets($segment);
+            $monthly = [];
+
+            foreach (array_keys(self::KPIS) as $kpi) {
+                $monthly[$kpi] = $hasTargets ? $this->segmentTarget($stored, $segment, $kpi) : null;
+            }
 
             $series = [];
 
             for ($m = 1; $m <= 12; $m++) {
                 $key = sprintf('%04d-%02d', $year, $m);
                 $uploadId = $uploads[$key] ?? null;
-                $figures = $uploadId ? ($this->facts->districtFigures([$uploadId], [$district->id], $segment)[$uploadId][$district->id] ?? null) : null;
+                $bySegment = $uploadId ? ($this->facts->districtFiguresBySegment([$uploadId], [$district->id])[$uploadId][$district->id] ?? []) : [];
+                $figures = self::pick($bySegment, $segment);
+                $measured = $hasTargets ? self::pick($bySegment, self::measuredSegment($segment)) : null;
                 $point = ['month' => $key, 'uploaded' => $uploadId !== null];
 
                 foreach (array_keys(self::KPIS) as $kpi) {
                     $point[$kpi] = $figures ? $figures[$kpi] : null;
-                    $point[$kpi.'_target'] = $hasTargets ? $this->monthTarget($kpi, $annual[$kpi]) : null;
+                    // What the target is measured against (Private + Government on the All view) and the flat monthly target.
+                    $point[$kpi.'_measured'] = $measured ? $measured[$kpi] : null;
+                    $point[$kpi.'_target'] = $monthly[$kpi];
                 }
 
                 $series[] = $point;
@@ -138,19 +157,195 @@ class CommercialKpiService
                 $attention = $this->routesNeedingAttention($routes);
             }
 
-            return $payload + ['series' => $series, 'routes' => $routes, 'attention' => $attention, 'annual' => $hasTargets ? $annual : null];
+            return $payload + [
+                'series' => $series,
+                'routes' => $routes,
+                'attention' => $attention,
+                'breakdown' => $uploadId ? $this->buildBreakdown($uploadId, [$district->id]) : null,
+            ];
         });
     }
 
     /**
-     * The three KPI figures of every district of a region, for the rankings (Private, one month). Fed ONLY to
-     * RankingService::rankingPeers(), which keeps name, actual, target, efficiency and rank and drops everything else.
+     * The category breakdown of the region on screen (every district the viewer reaches in it) for one month, laid out like the
+     * company's "Revenue Summary Report By Category - With Grouping": PRIVATE, MDAs and OTHERS blocks, a row per category with
+     * customers, then a block total and the REPORT TOTAL. Null when the month was not uploaded.
+     */
+    public function breakdown(User $user, string $month, int|string|null $pickedRegion = null): ?array
+    {
+        $regionId = $this->scope->regionFor($user, $pickedRegion);
+
+        if (! $regionId) {
+            return null;
+        }
+
+        return $this->cached('breakdown', $user, $regionId, [$month], function () use ($user, $regionId, $month) {
+            $uploadId = $this->facts->liveMonths($regionId)[$month] ?? null;
+            $ids = $this->scope->districtsIn($user, $regionId)->where('districts.region_id', $regionId)->pluck('districts.id')->map(fn ($id) => (int) $id)->all();
+
+            return ['value' => $uploadId && $ids !== [] ? $this->buildBreakdown($uploadId, $ids) : null];
+        })['value'];
+    }
+
+    /**
+     * @param  list<int>  $districtIds  already inside the viewer's reach
+     * @return array{blocks: list<array{segment: string, label: string, has_targets: bool, rows: list<array>, total: array}>, total: array, unmapped: int}
+     */
+    protected function buildBreakdown(int $uploadId, array $districtIds): array
+    {
+        $byGroup = $this->facts->categoryFiguresByGroup($uploadId, $districtIds);
+        $order = array_flip(array_keys(CategoryGroups::map()));
+        $blocks = [];
+        $all = FactReader::empty();
+        $unmapped = 0;
+
+        foreach (CategoryGroups::GROUPS as $segment => $label) {
+            $rows = [];
+            $sum = FactReader::empty();
+
+            foreach ($byGroup[$segment] ?? [] as $code => $figures) {
+                if ($figures['accounts'] <= 0) {
+                    continue;
+                }
+
+                $mapped = CategoryGroups::isMapped($code);
+                $unmapped += $mapped ? 0 : $figures['accounts'];
+                $rows[] = ['code' => (string) $code, 'label' => CategoryGroups::label((string) $code), 'mapped' => $mapped, 'sort' => $order[(string) $code] ?? PHP_INT_MAX] + $this->breakdownCells($figures);
+                $sum = FactReader::add($sum, $figures);
+            }
+
+            usort($rows, fn ($a, $b) => [$a['sort'], $a['code']] <=> [$b['sort'], $b['code']]);
+            $all = FactReader::add($all, $sum);
+            $blocks[] = ['segment' => $segment, 'label' => $label, 'has_targets' => Vocabulary::hasTargets($segment), 'rows' => $rows, 'total' => $this->breakdownCells($sum)];
+        }
+
+        return ['blocks' => $blocks, 'total' => $this->breakdownCells($all), 'unmapped' => $unmapped];
+    }
+
+    /** The columns of one breakdown line. */
+    protected function breakdownCells(array $f): array
+    {
+        return [
+            'accounts' => $f['accounts'],
+            'sales' => $f['sales'],
+            'billing' => $f['billing'],
+            'collection' => $f['collection'],
+            'paid' => $f['paid'],
+            'prev_month_payment' => $f['prev_month_payment'],
+            'offset_payment' => $f['offset_payment'],
+            'adjusted' => $f['adjusted'],
+            'collection_ratio' => $this->collectionRatio($f['collection'], $f['billing']),
+            'owed' => $f['owed'],
+            'closing' => $f['closing'],
+        ];
+    }
+
+    /**
+     * The three KPI figures of every district of a region, for the rankings (one group: Private, Government or Total = `all`,
+     * one month). Fed ONLY to RankingService::rankingPeers(), which keeps name, actual, target, efficiency and rank and drops
+     * everything else.
      *
      * @param  array<int, string>  $districtNames  district id => name (CommercialScope::peerDistricts())
      */
-    public function peerKpis(int $regionId, array $districtNames, string $month): array
+    public function peerKpis(int $regionId, array $districtNames, string $month, string $segment = Vocabulary::PRIVATE): array
     {
-        return $this->cachedRegion('peers', $regionId, [$month, implode(',', array_keys($districtNames))], fn () => $this->build($regionId, $districtNames, $month, Vocabulary::PRIVATE));
+        $segment = in_array($segment, [Vocabulary::PRIVATE, Vocabulary::MDA, Vocabulary::ALL], true) ? $segment : Vocabulary::PRIVATE;
+
+        return $this->cachedRegion('peers', $regionId, [$month, $segment, implode(',', array_keys($districtNames))], fn () => $this->build($regionId, $districtNames, $month, $segment));
+    }
+
+    /**
+     * The Districts page: for each KPI, every district of the viewer's reach in the region with Private | Government | Total
+     * (actual, monthly target, efficiency), plus the region total. Total is always Private + Government (Others excluded).
+     *
+     * @return array{month: string, kpis: array<string, list<array{district_id: int, name: string, is_total: bool, has_figures: bool, cells: array<string, array>}>>, collection_ratio: list<array>}|null
+     */
+    public function groupGrid(User $user, string $month, int|string|null $pickedRegion = null): ?array
+    {
+        $payloads = [];
+
+        foreach ([Vocabulary::PRIVATE, Vocabulary::MDA, Vocabulary::ALL] as $segment) {
+            $payloads[$segment] = $this->overview($user, $month, $segment, $pickedRegion);
+        }
+
+        if ($payloads[Vocabulary::PRIVATE]['districts'] === []) {
+            return null;
+        }
+
+        $cell = fn (array $values, bool $total) => [
+            'actual' => $total ? $values['measured'] : $values['actual'],
+            'target' => $values['target'],
+            'year_target' => $values['year_target'],
+            'efficiency' => $values['efficiency'],
+            'tone' => $values['tone'],
+            'missing' => $values['target_missing'],
+        ];
+        $kpis = [];
+        $ratios = [];
+
+        foreach (array_keys(self::KPIS) as $kpi) {
+            $rows = [];
+            $sets = array_map(fn ($p) => array_merge($p['districts'], [$p['total'] + ['is_total' => true]]), $payloads);
+
+            foreach ($sets[Vocabulary::PRIVATE] as $i => $row) {
+                $isTotal = $row['is_total'] ?? false;
+                $mda = $sets[Vocabulary::MDA][$i];
+                $all = $sets[Vocabulary::ALL][$i];
+                $rows[] = [
+                    'district_id' => $row['district_id'],
+                    'name' => $isTotal ? (count($payloads[Vocabulary::PRIVATE]['districts']) > 1 ? 'Region total' : 'Total') : $row['name'],
+                    'is_total' => $isTotal,
+                    'has_figures' => $row['has_figures'] || $mda['has_figures'],
+                    'cells' => [
+                        Vocabulary::PRIVATE => $cell($row['kpis'][$kpi], false),
+                        Vocabulary::MDA => $cell($mda['kpis'][$kpi], false),
+                        Vocabulary::ALL => $cell($all['kpis'][$kpi], true),
+                    ],
+                ];
+
+                if ($kpi === 'sales') {
+                    $ratios[] = [
+                        'district_id' => $row['district_id'],
+                        'name' => $rows[array_key_last($rows)]['name'],
+                        'is_total' => $isTotal,
+                        Vocabulary::PRIVATE => $row['collection_ratio'],
+                        Vocabulary::MDA => $mda['collection_ratio'],
+                        Vocabulary::ALL => $all['measured_collection_ratio'],
+                    ];
+                }
+            }
+
+            $kpis[$kpi] = $rows;
+        }
+
+        return [
+            'month' => $month,
+            'ytd_months' => $payloads[Vocabulary::PRIVATE]['ytd_months'],
+            'collection_partial' => $payloads[Vocabulary::ALL]['collection_partial'],
+            'kpis' => $kpis,
+            'collection_ratio' => $ratios,
+        ];
+    }
+
+    /**
+     * The total of a set of districts already inside the viewer's reach (Trends: every district or one), for one month and
+     * view: the KPI values of build()'s total row (month and year-to-date efficiency, share of the year's target), and
+     * whether targets were set. The caller caches it.
+     *
+     * @param  array<int, string>  $districtNames
+     * @return array{has_targets: bool, targets_set: bool, year: int, ytd_months: int, kpis: array<string, array>}
+     */
+    public function totalFor(int $regionId, array $districtNames, string $month, string $segment): array
+    {
+        $payload = $this->build($regionId, $districtNames, $month, Vocabulary::segment($segment));
+
+        return [
+            'has_targets' => $payload['has_targets'],
+            'targets_set' => $payload['targets_set'],
+            'year' => $payload['year'],
+            'ytd_months' => $payload['ytd_months'],
+            'kpis' => $payload['total']['kpis'],
+        ];
     }
 
     // ------------------------------------------------------------------ building
@@ -162,6 +357,7 @@ class CommercialKpiService
         $uploadId = $uploads[$month] ?? null;
         $year = (int) substr($month, 0, 4);
         $hasTargets = Vocabulary::hasTargets($segment);
+        $measuredSegment = self::measuredSegment($segment);
         $ids = array_map('intval', array_keys($districtNames));
 
         // The previous UPLOADED month (a missing month in between is skipped, and said so on screen).
@@ -169,43 +365,82 @@ class CommercialKpiService
         $previousMonth = $earlier[0] ?? null;
         $previousId = $previousMonth ? $uploads[$previousMonth] : null;
 
-        // Year to date: the months of this year uploaded so far.
+        // Year to date: the months of this year with a live upload, up to this one.
         $ytdIds = array_values(array_filter($uploads, fn (int $id, string $key) => str_starts_with($key, $year.'-') && $key <= $month, ARRAY_FILTER_USE_BOTH));
         $ytdMonths = count($ytdIds);
 
-        $now = $uploadId ? ($this->facts->districtFigures([$uploadId], $ids, $segment)[$uploadId] ?? []) : [];
-        $before = $previousId ? ($this->facts->districtFigures([$previousId], $ids, $segment)[$previousId] ?? []) : [];
-        $ytdByUpload = $this->facts->districtFigures($ytdIds, $ids, $segment);
+        $bySegment = $this->facts->districtFiguresBySegment(array_values(array_unique(array_filter(array_merge($ytdIds, [$uploadId, $previousId])))), $ids);
+        $now = [];
+        $before = [];
         $ytd = [];
 
-        foreach ($ytdByUpload as $perDistrict) {
-            foreach ($perDistrict as $districtId => $figures) {
-                $ytd[$districtId] = FactReader::add($ytd[$districtId] ?? FactReader::empty(), $figures);
+        foreach ($ids as $id) {
+            $now[$id] = $uploadId ? ($bySegment[$uploadId][$id] ?? []) : [];
+            $before[$id] = $previousId ? ($bySegment[$previousId][$id] ?? []) : [];
+            $ytd[$id] = [];
+
+            foreach ($ytdIds as $ytdId) {
+                foreach ($bySegment[$ytdId][$id] ?? [] as $group => $figures) {
+                    $ytd[$id][$group] = FactReader::add($ytd[$id][$group] ?? FactReader::empty(), $figures);
+                }
             }
         }
 
-        $annual = $hasTargets ? $this->targets->forYear($ids, $year) : [];
+        $stored = $hasTargets ? $this->targets->forYear($ids, $year) : [];
         $rows = [];
 
         foreach ($districtNames as $districtId => $name) {
-            $rows[] = $this->row((int) $districtId, $name, $now[$districtId] ?? null, $before[$districtId] ?? null, $ytd[$districtId] ?? null, $annual[$districtId] ?? null, $ytdMonths);
-        }
-
-        // The total: the districts with figures. Its target is the region's, blank unless every district with figures that
-        // year has one (CommercialKpiService::regionTarget()).
-        $withFigures = array_keys($ytd);
-        $sum = fn (array $set) => $set === [] ? null : array_reduce($set, fn ($carry, $figures) => FactReader::add($carry, $figures), FactReader::empty());
-        $regionAnnual = null;
-
-        if ($hasTargets) {
-            $regionAnnual = [];
+            $id = (int) $districtId;
+            $monthly = [];
+            $missing = [];
 
             foreach (array_keys(self::KPIS) as $kpi) {
-                $regionAnnual[$kpi] = $this->regionTarget($kpi, $annual, $withFigures !== [] ? $withFigures : $ids);
+                $monthly[$kpi] = $hasTargets ? $this->segmentTarget($stored[$id], $segment, $kpi) : null;
+                $missing[$kpi] = $hasTargets && $segment === Vocabulary::ALL ? $this->missingTargets($stored[$id], $kpi) : [];
+            }
+
+            $rows[] = $this->row($id, $name, [
+                'shown' => self::pick($now[$id], $segment),
+                'previous' => self::pick($before[$id], $segment),
+                'ytd' => self::pick($ytd[$id], $segment),
+                'measured' => $hasTargets ? self::pick($now[$id], $measuredSegment) : null,
+                'ytd_measured' => $hasTargets ? self::pick($ytd[$id], $measuredSegment) : null,
+                'others' => $segment === Vocabulary::ALL ? self::pick($now[$id], Vocabulary::OTHERS) : null,
+            ], $hasTargets ? $monthly : null, $missing, $ytdMonths);
+        }
+
+        // The total: the sum of the districts. Its target is the region's, blank unless every district with figures that
+        // year (in the group measured) has one (regionTarget()).
+        $sum = function (string $key) use ($rows) {
+            $set = array_values(array_filter(array_column($rows, 'parts'), fn ($parts) => $parts[$key] !== null));
+
+            return $set === [] ? null : array_reduce(array_column($set, $key), fn ($carry, $figures) => FactReader::add($carry, $figures), FactReader::empty());
+        };
+        $counting = array_values(array_map(fn ($row) => $row['district_id'], array_filter($rows, fn ($row) => $row['parts']['ytd_measured'] !== null)));
+        $regionMonthly = null;
+        $regionMissing = array_fill_keys(array_keys(self::KPIS), []);
+
+        if ($hasTargets) {
+            $regionMonthly = [];
+
+            foreach (array_keys(self::KPIS) as $kpi) {
+                $regionMonthly[$kpi] = $this->regionTarget($kpi, $segment, $stored, $counting !== [] ? $counting : $ids);
             }
         }
 
-        $total = $this->row(0, count($districtNames) === 1 ? reset($districtNames) : 'Total', $sum(array_values($now)), $sum(array_values($before)), $sum(array_values($ytd)), $regionAnnual, $ytdMonths);
+        $total = $this->row(0, count($districtNames) === 1 ? reset($districtNames) : 'Total', [
+            'shown' => $sum('shown'),
+            'previous' => $sum('previous'),
+            'ytd' => $sum('ytd'),
+            'measured' => $hasTargets ? $sum('measured') : null,
+            'ytd_measured' => $hasTargets ? $sum('ytd_measured') : null,
+            'others' => $segment === Vocabulary::ALL ? $sum('others') : null,
+        ], $regionMonthly, $regionMissing, $ytdMonths);
+
+        foreach ($rows as &$row) {
+            unset($row['parts']);
+        }
+        unset($row, $total['parts']);
 
         return [
             'region_id' => $regionId,
@@ -213,38 +448,65 @@ class CommercialKpiService
             'uploaded' => $uploadId !== null,
             'segment' => $segment,
             'has_targets' => $hasTargets,
+            'year' => $year,
+            // False until the RCOM has typed at least one target of this view for the year ("Targets for 2026 have not been
+            // set yet"); the All view counts a Private or a Government value.
+            'targets_set' => $hasTargets && collect($stored)->contains(fn ($groups) => collect($segment === Vocabulary::ALL ? TargetService::SEGMENTS : [$segment])
+                ->contains(fn ($group) => collect($groups[$group] ?? [])->contains(fn ($value) => $value !== null))),
+            // The All view's efficiency is the Total (Private + Government) one, never Others.
+            'efficiency_label' => $segment === Vocabulary::ALL ? Vocabulary::TOTAL_EFFICIENCY_LABEL : null,
             'previous_month' => $previousMonth,
             'gap_before' => $previousMonth !== null && Period::fromKey($previousMonth)->addMonth()->format('Y-m') !== $month,
+            // The month's collection lacks Prev Month Payment and Offset Payment (read before they were kept).
+            'collection_partial' => $uploadId !== null && $this->facts->partialUploads([$uploadId]) !== [],
             'ytd_months' => $ytdMonths,
             'districts' => $rows,
             'total' => $total,
         ];
     }
 
-    /** One district (or total) row: actuals, targets, efficiency, change on last month, year to date, collection ratio. */
-    protected function row(int $districtId, string $name, ?array $figures, ?array $previous, ?array $ytd, ?array $annual, int $ytdMonths): array
+    /**
+     * One district (or total) row: actuals, the monthly target, efficiency, change on last month, year to date and the share
+     * of the year's target, collection ratio.
+     *
+     * @param  array{shown: ?array, previous: ?array, ytd: ?array, measured: ?array, ytd_measured: ?array, others: ?array}  $parts
+     * @param  array<string, string|int|null>|null  $monthly  the monthly target of each KPI (null: this view has no targets)
+     * @param  array<string, list<string>>  $missing  for the Total target: the groups whose target is missing
+     */
+    protected function row(int $districtId, string $name, array $parts, ?array $monthly, array $missing, int $ytdMonths): array
     {
+        $figures = $parts['shown'];
+        $previous = $parts['previous'];
         $kpis = [];
 
         foreach (array_keys(self::KPIS) as $kpi) {
             $actual = $figures[$kpi] ?? null;
-            $target = $annual !== null ? $this->monthTarget($kpi, $annual[$kpi] ?? null) : null;
-            $efficiency = $annual !== null ? $this->efficiency($actual, $annual[$kpi] ?? null) : null;
-            $ytdActual = $ytd[$kpi] ?? null;
+            $target = $monthly[$kpi] ?? null;
+            // Efficiency is measured on the group's own actual (Private + Government on the All view), never on Others.
+            $measured = $monthly !== null ? ($parts['measured'][$kpi] ?? null) : null;
+            $ytdMeasured = $monthly !== null ? ($parts['ytd_measured'][$kpi] ?? null) : null;
+            $efficiency = $this->efficiency($measured, $target);
 
             $kpis[$kpi] = [
                 'actual' => $actual,
+                'measured' => $measured,
+                'others_excluded' => $parts['others'] !== null ? $parts['others'][$kpi] : null,
                 'target' => $target,
-                'annual' => $annual[$kpi] ?? null,
+                'target_missing' => $missing[$kpi] ?? [],
+                'year_target' => $this->yearTarget($kpi, $target),
                 'efficiency' => $efficiency,
                 'tone' => $this->tone($efficiency),
                 'previous' => $previous[$kpi] ?? null,
                 'change' => $this->change($actual, $previous[$kpi] ?? null),
-                'ytd_actual' => $ytdActual,
-                'ytd_target' => $annual !== null ? $this->targetFor($kpi, $annual[$kpi] ?? null, $ytdMonths) : null,
-                'ytd_efficiency' => $annual !== null ? $this->efficiency($ytdActual, $annual[$kpi] ?? null, $ytdMonths) : null,
+                'ytd_actual' => $parts['ytd'][$kpi] ?? null,
+                'ytd_measured' => $ytdMeasured,
+                'ytd_target' => $this->targetFor($kpi, $target, $ytdMonths),
+                'ytd_efficiency' => $this->efficiency($ytdMeasured, $target, $ytdMonths),
+                'year_share' => $this->efficiency($ytdMeasured, $target, 12),
             ];
         }
+
+        $measuredFigures = $parts['measured'];
 
         return [
             'district_id' => $districtId,
@@ -253,10 +515,37 @@ class CommercialKpiService
             'figures' => $figures,
             'kpis' => $kpis,
             'collection_ratio' => $figures ? $this->collectionRatio($figures['collection'], $figures['billing']) : null,
+            // The Total (Private + Government) collection ratio, for the Districts page's Total column.
+            'measured_collection_ratio' => $measuredFigures ? $this->collectionRatio($measuredFigures['collection'], $measuredFigures['billing']) : null,
             'previous_collection_ratio' => $previous ? $this->collectionRatio($previous['collection'], $previous['billing']) : null,
             'unbilled_share' => $figures ? $this->share($figures['unbilled'], $figures['accounts']) : null,
             'estimated_share' => $figures ? $this->share($figures['estimated'], $figures['accounts']) : null,
+            'parts' => $parts,
         ];
+    }
+
+    /**
+     * The figures of one view from figures split by group: a group's own, `all` = the three together, `total` = Private +
+     * Government (what a Total target is measured against). Null when the district has none of them.
+     *
+     * @param  array<string, array>  $bySegment
+     */
+    public static function pick(array $bySegment, string $which): ?array
+    {
+        $parts = match ($which) {
+            Vocabulary::ALL => array_keys(CategoryGroups::GROUPS),
+            'total' => TargetService::SEGMENTS,
+            default => [$which],
+        };
+        $found = array_values(array_filter(array_map(fn ($group) => $bySegment[$group] ?? null, $parts)));
+
+        return $found === [] ? null : array_reduce($found, fn ($carry, $figures) => FactReader::add($carry, $figures), FactReader::empty());
+    }
+
+    /** What a view's target is measured against: the group itself, Private + Government (`total`) on the All view. */
+    public static function measuredSegment(string $segment): string
+    {
+        return $segment === Vocabulary::ALL ? 'total' : $segment;
     }
 
     /**
@@ -308,47 +597,93 @@ class CommercialKpiService
 
     // ------------------------------------------------------------------ targets
 
-    /** The month target of a yearly target (annual / 12), null without one. Sales "1234.500", money pesewas. */
-    public function monthTarget(string $kpi, string|int|null $annual): string|int|null
+    /**
+     * The monthly target of a view for one KPI from a district's stored values ([segment][kpi], TargetService::forYear()):
+     * Private or Government their own value, All the Total (Private + Government, both needed), Others none. It is the same
+     * for every month of the year.
+     *
+     * @param  array<string, array<string, string|int|null>>  $stored
+     */
+    public function segmentTarget(array $stored, string $segment, string $kpi): string|int|null
     {
-        return $this->targetFor($kpi, $annual, 1);
+        return match ($segment) {
+            Vocabulary::PRIVATE, Vocabulary::MDA => $this->monthTarget($kpi, $stored[$segment][$kpi] ?? null),
+            Vocabulary::ALL => $this->totalTarget($kpi, $stored[Vocabulary::PRIVATE][$kpi] ?? null, $stored[Vocabulary::MDA][$kpi] ?? null),
+            default => null,
+        };
     }
 
-    /** annual x months / 12, null without a target or months. */
-    public function targetFor(string $kpi, string|int|null $annual, int $months): string|int|null
+    /** The target of any month of the year: the stored monthly value itself (sales "1234.500", money pesewas); null if blank. */
+    public function monthTarget(string $kpi, string|int|null $monthly): string|int|null
     {
-        if ($annual === null || $months < 1) {
+        if ($monthly === null) {
             return null;
         }
 
-        $value = bcdiv(bcmul((string) $annual, (string) $months, 6), '12', 6);
+        return $kpi === 'sales' ? Volume::normalise($monthly) : (int) $monthly;
+    }
 
-        return $kpi === 'sales' ? Decimal::round($value, 3) : (int) Decimal::round($value, 0);
+    /** Total (Private + Government) monthly target: the sum when BOTH exist, else null (never a partial sum). */
+    public function totalTarget(string $kpi, string|int|null $private, string|int|null $government): string|int|null
+    {
+        if ($private === null || $government === null) {
+            return null;
+        }
+
+        return $kpi === 'sales' ? Volume::add($private, $government) : (int) $private + (int) $government;
     }
 
     /**
-     * Efficiency in percent (one decimal), actual against annual x months / 12. Worked out from the annual figure so the
-     * rounding of the month target never shows. Null without a target or on a zero target.
+     * The groups whose target is missing for a Total (Private + Government) target of one KPI; [] when both exist.
+     *
+     * @param  array<string, array<string, string|int|null>>  $stored
+     * @return list<string> segment keys
      */
-    public function efficiency(string|int|null $actual, string|int|null $annual, int $months = 1): ?float
+    public function missingTargets(array $stored, string $kpi): array
     {
-        if ($actual === null || $annual === null || $months < 1 || bccomp((string) $annual, '0', 6) === 0) {
+        return array_values(array_filter(TargetService::SEGMENTS, fn ($segment) => ($stored[$segment][$kpi] ?? null) === null));
+    }
+
+    /** The year's target: the monthly value x 12; null without one. */
+    public function yearTarget(string $kpi, string|int|null $monthly): string|int|null
+    {
+        return $this->targetFor($kpi, $monthly, 12);
+    }
+
+    /** The monthly value x a number of months (year to date: the months with a live upload); null without a target or months. */
+    public function targetFor(string $kpi, string|int|null $monthly, int $months): string|int|null
+    {
+        if ($monthly === null || $months < 1) {
             return null;
         }
 
-        $ratio = bcdiv(bcmul((string) $actual, '1200', 6), bcmul((string) $annual, (string) $months, 6), 6);
+        return $kpi === 'sales' ? bcmul(Volume::normalise($monthly), (string) $months, 3) : (int) $monthly * $months;
+    }
+
+    /**
+     * Efficiency in percent (one decimal): actual / (monthly target x months) x 100. One month for a month, the months with an
+     * upload for year to date, 12 for the share of the year's target. Null without an actual, a target or on a zero target.
+     */
+    public function efficiency(string|int|null $actual, string|int|null $monthly, int $months = 1): ?float
+    {
+        if ($actual === null || $monthly === null || $months < 1 || bccomp((string) $monthly, '0', 6) === 0) {
+            return null;
+        }
+
+        $ratio = bcdiv(bcmul((string) $actual, '100', 6), bcmul((string) $monthly, (string) $months, 6), 6);
 
         return (float) Decimal::round($ratio, 1);
     }
 
     /**
-     * The region's yearly target of one KPI: the sum of its districts' targets, null unless every district that counts has one.
-     * `$counting` = the districts with figures that year (when none has figures yet: every district of the region).
+     * The region's monthly target of one KPI for a view: the sum of its districts' targets (segmentTarget()), null unless
+     * every district that counts has one. `$counting` = the districts with figures that year (when none has figures yet:
+     * every district of the region).
      *
-     * @param  array<int, array{sales: string|null, billing: int|null, collection: int|null}>  $targets  by district id
+     * @param  array<int, array<string, array<string, string|int|null>>>  $stored  by district id (TargetService::forYear())
      * @param  iterable<int>  $counting
      */
-    public function regionTarget(string $kpi, array $targets, iterable $counting): string|int|null
+    public function regionTarget(string $kpi, string $segment, array $stored, iterable $counting): string|int|null
     {
         $ids = collect($counting)->map(fn ($id) => (int) $id)->unique();
 
@@ -359,7 +694,7 @@ class CommercialKpiService
         $total = $kpi === 'sales' ? '0.000' : 0;
 
         foreach ($ids as $id) {
-            $value = $targets[$id][$kpi] ?? null;
+            $value = $this->segmentTarget($stored[$id] ?? TargetService::blank(), $segment, $kpi);
 
             if ($value === null) {
                 return null;
@@ -369,6 +704,25 @@ class CommercialKpiService
         }
 
         return $total;
+    }
+
+    // ------------------------------------------------------------------ collection (Total Payments)
+
+    /**
+     * Collection = Total Payments = Paid This Month + Prev Month Payment + Offset Payment, as in the company's "Revenue Summary
+     * Report By Category" (its Collection Ratio is Total Payments / Billing For Period). Defined ONCE, here, in its two forms:
+     * this one in PHP (the facts are built with it) and totalPaymentsSql() for queries on customer rows. A part the file did
+     * not have (NULL on rows stored before the parts were kept) counts as nothing, and the month is marked partial.
+     */
+    public static function totalPayments(int $paidThisMonth, ?int $prevMonthPayment, ?int $offsetPayment): int
+    {
+        return $paidThisMonth + (int) $prevMonthPayment + (int) $offsetPayment;
+    }
+
+    /** The SQL twin of totalPayments() for a customer-row table or alias (e.g. "com_customer_months", "sofar"). */
+    public static function totalPaymentsSql(string $table = 'com_customer_months'): string
+    {
+        return '('.$table.'.paid_this_month + COALESCE('.$table.'.prev_month_payment, 0) + COALESCE('.$table.'.offset_payment, 0))';
     }
 
     // ------------------------------------------------------------------ ratios

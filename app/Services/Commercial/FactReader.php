@@ -3,6 +3,7 @@
 namespace App\Services\Commercial;
 
 use App\Models\ComUpload;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -11,8 +12,10 @@ use Illuminate\Support\Facades\DB;
  * efficiency is CommercialKpiService's, and who may see which district is decided by the callers through CommercialScope
  * (this class is given district ids already inside the reach).
  *
- * A "figures" array: accounts, billed_accounts, owing_accounts, sales (m3 string), water_charge, billing, collection (pesewas),
- * owed, credit (pesewas, a credit kept as a positive amount), unbilled, estimated, estimated_faulty, faulty, disconnected.
+ * A "figures" array: accounts, billed_accounts, owing_accounts, sales (m3 string), water_charge, billing, collection (= Total
+ * Payments, CommercialKpiService::totalPayments()) and its parts paid, prev_month_payment, offset_payment, adjusted (Revenue
+ * Adjustment), closing (net Balance Due), owed, credit (pesewas, a credit kept as a positive amount), unbilled, estimated,
+ * estimated_faulty, faulty, disconnected. Every fact row carries its group (`segment`), written from CategoryGroups.
  */
 class FactReader
 {
@@ -36,7 +39,8 @@ class FactReader
     {
         return [
             'accounts' => 0, 'billed_accounts' => 0, 'owing_accounts' => 0, 'sales' => '0.000', 'water_charge' => 0,
-            'billing' => 0, 'collection' => 0, 'owed' => 0, 'credit' => 0, 'unbilled' => 0, 'estimated' => 0,
+            'billing' => 0, 'collection' => 0, 'paid' => 0, 'prev_month_payment' => 0, 'offset_payment' => 0, 'adjusted' => 0,
+            'closing' => 0, 'owed' => 0, 'credit' => 0, 'unbilled' => 0, 'estimated' => 0,
             'estimated_faulty' => 0, 'faulty' => 0, 'disconnected' => 0,
         ];
     }
@@ -69,6 +73,24 @@ class FactReader
     }
 
     /**
+     * District figures of the uploads split by group, for the targets (Private, Government) and the All view's Total.
+     *
+     * @param  list<int>  $uploadIds
+     * @param  list<int>  $districtIds
+     * @return array<int, array<int, array<string, array>>> [upload id][district id][segment] => figures
+     */
+    public function districtFiguresBySegment(array $uploadIds, array $districtIds): array
+    {
+        $out = [];
+
+        foreach ($this->categoryRows($uploadIds, $districtIds, Vocabulary::ALL) as $row) {
+            $out[(int) $row->upload_id][(int) $row->district_id][$row->segment] = self::add($out[(int) $row->upload_id][(int) $row->district_id][$row->segment] ?? self::empty(), $this->figures($row));
+        }
+
+        return $out;
+    }
+
+    /**
      * Category figures of the uploads (the category mix).
      *
      * @return array<int, array<string, array>> [upload id][category code] => figures
@@ -85,6 +107,36 @@ class FactReader
     }
 
     /**
+     * Category figures of one upload in the given districts, by the group stored on each fact (the company report's blocks).
+     *
+     * @param  list<int>  $districtIds
+     * @return array<string, array<string, array>> [segment][category code] => figures
+     */
+    public function categoryFiguresByGroup(int $uploadId, array $districtIds): array
+    {
+        $out = [];
+
+        foreach ($this->categoryRows([$uploadId], $districtIds, Vocabulary::ALL) as $row) {
+            $segment = (string) $row->segment;
+            $code = (string) $row->service_category;
+            $out[$segment][$code] = self::add($out[$segment][$code] ?? self::empty(), $this->figures($row));
+        }
+
+        return $out;
+    }
+
+    /**
+     * The uploads among these whose collection lacks Prev Month Payment and Offset Payment.
+     *
+     * @param  list<int>  $uploadIds
+     * @return list<int>
+     */
+    public function partialUploads(array $uploadIds): array
+    {
+        return $uploadIds === [] ? [] : ComUpload::query()->whereKey($uploadIds)->where('collection_partial', true)->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /**
      * Route figures of one district in one upload. A route is ALWAYS district + code; this is one district's routes.
      *
      * @return array<string, array> route code => figures
@@ -92,7 +144,7 @@ class FactReader
     public function routeFigures(int $uploadId, int $districtId, string $segment): array
     {
         $query = DB::table('com_route_facts')->where('upload_id', $uploadId)->where('district_id', $districtId);
-        Vocabulary::applySegment($query, $segment, 'segment');
+        Vocabulary::applySegment($query, $segment);
         $out = [];
 
         foreach ($query->get() as $row) {
@@ -116,7 +168,7 @@ class FactReader
         }
 
         $query = DB::table('com_meter_facts')->whereIn('upload_id', $uploadIds)->whereIn('district_id', $districtIds);
-        Vocabulary::applySegment($query, $segment, 'segment');
+        Vocabulary::applySegment($query, $segment);
         $out = [];
 
         foreach ($query->get() as $row) {
@@ -131,7 +183,7 @@ class FactReader
         return $out;
     }
 
-    /** @return \Illuminate\Support\Collection<int, object> */
+    /** @return Collection<int, object> */
     protected function categoryRows(array $uploadIds, array $districtIds, string $segment)
     {
         if ($uploadIds === [] || $districtIds === []) {
@@ -139,7 +191,7 @@ class FactReader
         }
 
         $query = DB::table('com_category_facts')->whereIn('upload_id', $uploadIds)->whereIn('district_id', $districtIds);
-        Vocabulary::applySegment($query, $segment, 'is_private');
+        Vocabulary::applySegment($query, $segment);
 
         return $query->get();
     }
@@ -154,6 +206,11 @@ class FactReader
             'water_charge' => (int) $row->water_charge,
             'billing' => (int) $row->billing,
             'collection' => (int) $row->collection,
+            'paid' => (int) $row->paid_this_month,
+            'prev_month_payment' => (int) $row->prev_month_payment,
+            'offset_payment' => (int) $row->offset_payment,
+            'adjusted' => (int) $row->adjusted,
+            'closing' => (int) $row->balance_due,
             'owed' => (int) $row->owed_balance,
             'credit' => (int) $row->credit_balance,
             'unbilled' => (int) $row->unbilled_count,

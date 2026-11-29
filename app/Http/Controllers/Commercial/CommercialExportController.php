@@ -53,7 +53,7 @@ class CommercialExportController extends Controller
         $result = match ($report) {
             'overview' => $exports->overview($user, $month, $segment, $region),
             'district' => $district ? $exports->district($user, $district, $month, $segment) : abort(404),
-            'rankings' => $exports->rankings($user, $month, $region),
+            'rankings' => $exports->rankings($user, $month, $region, $request->query('group')),
             'debtors' => $exports->debtors($user, $month, $segment, $district, (string) $request->query('list', 'all'), (string) $request->query('search', '')),
             'new_customers' => $exports->newCustomers($user, $month, $segment, $district, (string) $request->query('window', 'month'), (string) $request->query('search', '')),
             default => abort(404),

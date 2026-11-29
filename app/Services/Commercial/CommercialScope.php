@@ -258,7 +258,7 @@ class CommercialScope
     /**
      * THE ONE EXCEPTION to district scoping (docs/23-module-commercial.md section 3): the commercial districts of the viewer's
      * own region, so a district user can see where they stand among their peers. Only RankingService::rankingPeers() may call
-     * it, and it returns only name, actual, target, efficiency and rank of the three KPIs (Private, one month): never routes,
+     * it, and it returns only name, actual, target, efficiency and rank of the three KPIs (one group, one month): never routes,
      * balances, categories, customers or anything else. Readers of many regions get the region they picked.
      *
      * @return Builder<District>

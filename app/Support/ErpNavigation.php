@@ -2,8 +2,13 @@
 
 namespace App\Support;
 
+use App\Models\HsFireExtinguisher;
+use App\Models\HsFirstAidKit;
+use App\Models\HsIncidentAction;
 use App\Models\Permission;
 use App\Models\User;
+use App\Services\Commercial\CategoryGroups;
+use App\Services\Commercial\CommercialScope;
 use App\Services\Leave\LeaveActingAssignmentService;
 use App\Services\Leave\LeaveLetterSettingsService;
 use App\Services\Leave\SignatureService;
@@ -1241,7 +1246,7 @@ class ErpNavigation
     {
         $can = fn (string ...$slugs) => fn (User $currentUser) => $currentUser->hasRoles('super_admin')
             || collect($slugs)->every(fn (string $slug) => $currentUser->hasPermission($slug));
-        $scope = app(\App\Services\Commercial\CommercialScope::class);
+        $scope = app(CommercialScope::class);
 
         return [
             ['label' => 'Overview', 'route' => 'commercial.home', 'active' => ['commercial.home'], 'icon' => $this->icon('dashboard'), 'icon_name' => 'layout-dashboard', 'can' => $can('commercial.view')],
@@ -1250,9 +1255,12 @@ class ErpNavigation
             ['label' => 'Debtors and arrears', 'route' => 'commercial.debtors', 'active' => ['commercial.debtors'], 'icon' => $this->icon('list'), 'icon_name' => 'wallet', 'can' => $can('commercial.view', 'commercial.view_customers')],
             ['label' => 'Customer growth', 'route' => 'commercial.growth', 'active' => ['commercial.growth'], 'icon' => $this->icon('list'), 'icon_name' => 'users', 'can' => $can('commercial.view', 'commercial.view_customers')],
             ['label' => 'Trends and insights', 'route' => 'commercial.trends', 'active' => ['commercial.trends'], 'icon' => $this->icon('list'), 'icon_name' => 'trending-up', 'can' => $can('commercial.view')],
-            ['type' => 'section', 'label' => 'Regional office', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser) || $scope->mayManageTargets($currentUser)],
+            // Everyone reads the targets of their reach; the RCOM and super_admin edit them on the same screen.
+            ['label' => 'Monthly targets', 'route' => 'commercial.targets', 'active' => ['commercial.targets'], 'icon' => $this->icon('list'), 'icon_name' => 'target', 'can' => $can('commercial.view')],
+            ['type' => 'section', 'label' => 'Regional office', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser)],
             ['label' => 'Uploads', 'route' => 'commercial.uploads', 'active' => ['commercial.uploads'], 'icon' => $this->icon('list'), 'icon_name' => 'upload', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser)],
-            ['label' => 'Targets', 'route' => 'commercial.targets', 'active' => ['commercial.targets'], 'icon' => $this->icon('list'), 'icon_name' => 'target', 'can' => fn (User $currentUser) => $scope->mayManageTargets($currentUser)],
+            ['type' => 'section', 'label' => 'Settings', 'can' => fn (User $currentUser) => CategoryGroups::mayEdit($currentUser)],
+            ['label' => 'Category groups', 'route' => 'commercial.categories', 'active' => ['commercial.categories'], 'icon' => $this->icon('list'), 'icon_name' => 'layers', 'can' => fn (User $currentUser) => CategoryGroups::mayEdit($currentUser)],
         ];
     }
 
@@ -1399,7 +1407,7 @@ class ErpNavigation
         $employeeId = ($user->employee ?? $user->employeeByStaffId)?->id;
 
         return $employeeId !== null
-            && \App\Models\HsIncidentAction::query()->where('assigned_to_employee_id', $employeeId)->exists();
+            && HsIncidentAction::query()->where('assigned_to_employee_id', $employeeId)->exists();
     }
 
     protected function isResponsibleForHealthSafetyEquipment(User $user): bool
@@ -1407,8 +1415,8 @@ class ErpNavigation
         $employeeId = ($user->employee ?? $user->employeeByStaffId)?->id;
 
         return $employeeId !== null
-            && (\App\Models\HsFireExtinguisher::query()->where('responsible_employee_id', $employeeId)->exists()
-                || \App\Models\HsFirstAidKit::query()->where('responsible_employee_id', $employeeId)->exists());
+            && (HsFireExtinguisher::query()->where('responsible_employee_id', $employeeId)->exists()
+                || HsFirstAidKit::query()->where('responsible_employee_id', $employeeId)->exists());
     }
 
     protected function placeholderSidebar(string $route, string $label): array

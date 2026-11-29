@@ -34,10 +34,10 @@ class Format
         return $value === null ? '-' : number_format($value, $decimals).'%';
     }
 
-    /** "GH¢ 103 per GH¢ 100 billed" (short) for a ratio; "-" when nothing was billed. */
-    public static function ratio(?float $ratio): string
+    /** The collection ratio (a fraction, 1.03) as "103.0%"; "-" when nothing was billed. */
+    public static function ratio(?float $ratio, int $decimals = 1): string
     {
-        return $ratio === null ? '-' : 'GH¢ '.number_format($ratio * 100, 0).' per 100';
+        return $ratio === null ? '-' : number_format($ratio * 100, $decimals).'%';
     }
 
     public static function count(?int $value): string

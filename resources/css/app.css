@@ -7571,6 +7571,157 @@ textarea.form-input {
     gap: 12px 16px;
 }
 
+/* "What is in Private?" beside the group switch, and the company-report-style category breakdown. */
+.com-group-note {
+    align-self: center;
+    position: relative;
+}
+
+.com-group-note summary {
+    cursor: pointer;
+    font-size: 0.875rem;
+}
+
+.com-group-note-body {
+    position: absolute;
+    z-index: 20;
+    margin-top: 6px;
+    min-width: 18rem;
+    max-width: 26rem;
+    padding: 12px 14px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-surface-3);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 0.12);
+    font-size: 0.875rem;
+}
+
+.com-group-note-body ul {
+    margin: 0 0 6px;
+    padding-left: 1.1rem;
+    list-style: disc;
+}
+
+tr.com-block-head > * {
+    background: var(--color-surface-2);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+
+tr.com-block-total > *,
+tr.com-report-total > * {
+    font-weight: 700;
+}
+
+tr.com-report-total > * {
+    border-top: 2px solid var(--color-ink-2);
+}
+
+/* Commercial > Monthly targets: a wide table, one card per district on phones (the same inputs, no second copy). */
+.com-targets-wrap {
+    overflow-x: auto;
+}
+
+.com-targets th.com-targets-kpi {
+    text-align: center;
+    border-left: 1px solid var(--color-line);
+}
+
+.com-targets tbody th[scope="row"] {
+    background: transparent;
+    color: var(--color-ink);
+    font-size: 0.875rem;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.com-targets td {
+    padding: 0.5rem 0.5rem;
+    min-width: 8.5rem;
+}
+
+.com-target-input {
+    width: 100%;
+    min-width: 7.5rem;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.com-target-total {
+    color: var(--color-ink-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.com-targets small {
+    display: block;
+    color: var(--color-ink-3);
+    font-size: 0.75rem;
+}
+
+.com-target-save {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+@media (max-width: 767px) {
+    .com-targets thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+    }
+
+    .com-targets,
+    .com-targets tbody,
+    .com-targets tr,
+    .com-targets th,
+    .com-targets td {
+        display: block;
+        width: 100%;
+    }
+
+    .com-targets tr {
+        margin: 12px;
+        width: auto;
+        border: 1px solid var(--color-line);
+        border-radius: 10px;
+        overflow: hidden;
+    }
+
+    .com-targets tbody th[scope="row"] {
+        background: var(--color-surface-2);
+        font-weight: 700;
+    }
+
+    .com-targets td {
+        display: grid;
+        grid-template-columns: 9rem 1fr;
+        align-items: center;
+        gap: 8px;
+        text-align: right;
+        min-width: 0;
+    }
+
+    .com-targets td > * {
+        grid-column: 2;
+    }
+
+    .com-targets td::before {
+        content: attr(data-label);
+        text-align: left;
+        color: var(--color-ink-3);
+        font-size: 0.8125rem;
+    }
+
+    .com-targets tbody tr:hover td {
+        background: transparent;
+    }
+}
+
 .com-kpis {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));

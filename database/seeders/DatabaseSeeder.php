@@ -31,6 +31,7 @@ class DatabaseSeeder extends Seeder
             FinanceAuditRolePermissionSeeder::class,
             DistributionRolePermissionSeeder::class,
             CommercialRolePermissionSeeder::class,
+            CommercialCategoryGroupSeeder::class,
             MdmStarterPolicySeeder::class,
             TransportSeeder::class,
             HolidaySeeder::class,

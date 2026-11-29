@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Commercial;
 use App\Http\Controllers\Concerns\EnforcesModuleAccess;
 use App\Http\Controllers\Controller;
 use App\Models\Permission;
+use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\CommercialScope;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -86,9 +87,19 @@ class CommercialController extends Controller
     public function targets(Request $request, CommercialScope $scope): View
     {
         $this->enforceCommercial($request);
-        abort_unless($scope->mayManageTargets($request->user()), 403, 'Targets are set by the regional office.');
+        // Everyone with commercial.view reads the targets of their reach; only the RCOM and super_admin edit (screen + service).
+        abort_unless($scope->canRead($request->user()), 403, 'You do not have access to Commercial figures.');
 
-        return view('commercial.page', ['screen' => 'commercial.targets', 'title' => 'Commercial: targets']);
+        return view('commercial.page', ['screen' => 'commercial.targets', 'title' => 'Commercial: monthly targets']);
+    }
+
+    /** The category groups (Private / MDAs / Others): super_admin only, re-checked by the screen and CategoryGroups::save(). */
+    public function categories(Request $request): View
+    {
+        $this->enforceCommercial($request);
+        abort_unless(CategoryGroups::mayEdit($request->user()), 403, 'Only the system administrator changes the category groups.');
+
+        return view('commercial.page', ['screen' => 'commercial.category-groups-screen', 'title' => 'Commercial: category groups']);
     }
 
     protected function enforceCommercial(Request $request): void

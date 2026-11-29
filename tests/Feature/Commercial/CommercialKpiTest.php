@@ -27,7 +27,7 @@ class CommercialKpiTest extends CommercialTestCase
     {
         $rcom = $this->rcom();
         $this->publishMonth($this->sampleMonth());
-        app(TargetService::class)->save($rcom, $this->accraWest->id, 2026, [$this->amasaman->id => ['sales' => '240', 'billing' => '2592', 'collection' => '2592']]);
+        app(TargetService::class)->save($rcom, $this->accraWest->id, 2026, [$this->amasaman->id => ['private' => ['sales' => '20', 'billing' => '216', 'collection' => '216']]]);
 
         $private = $this->kpi()->overview($rcom, '2026-07', 'private');
         $amasaman = $this->row($private, $this->amasaman->id);
@@ -36,7 +36,8 @@ class CommercialKpiTest extends CommercialTestCase
         $this->assertSame('20.000', $amasaman['kpis']['sales']['actual']);
         $this->assertSame(21600, $amasaman['kpis']['billing']['actual'], 'two Private customers of GH¢ 108');
         $this->assertSame(10000, $amasaman['kpis']['collection']['actual']);
-        $this->assertSame(21600, $amasaman['kpis']['billing']['target'], 'GH¢ 2,592 a year / 12');
+        $this->assertSame(21600, $amasaman['kpis']['billing']['target'], 'the monthly value itself, GH¢ 216');
+        $this->assertSame(259200, $amasaman['kpis']['billing']['year_target'], 'the year = monthly x 12');
         $this->assertSame(100.0, $amasaman['kpis']['billing']['efficiency']);
         $this->assertSame('success', $amasaman['kpis']['billing']['tone']);
         $this->assertSame(46.3, $amasaman['kpis']['collection']['efficiency']);
@@ -45,13 +46,16 @@ class CommercialKpiTest extends CommercialTestCase
         $this->assertFalse($this->row($private, $this->darkuman->id)['has_figures'], 'a district not in the file has no figures');
 
         $others = $this->kpi()->overview($rcom, '2026-07', 'others');
-        $this->assertFalse($others['has_targets'], 'efficiency is shown only on the Private view');
+        $this->assertFalse($others['has_targets'], 'Others has no targets and no efficiency');
         $this->assertSame(10800, $this->row($others, $this->amasaman->id)['kpis']['billing']['actual']);
         $this->assertNull($this->row($others, $this->amasaman->id)['kpis']['billing']['efficiency']);
         $this->assertNull($this->row($others, $this->amasaman->id)['kpis']['billing']['target']);
 
         $all = $this->kpi()->overview($rcom, '2026-07', 'all');
+        $this->assertTrue($all['has_targets'], 'All shows the Total (Private + Government) efficiency');
         $this->assertSame(32400, $this->row($all, $this->amasaman->id)['kpis']['billing']['actual']);
+        $this->assertNull($this->row($all, $this->amasaman->id)['kpis']['billing']['target'], 'no Government target, so no Total target');
+        $this->assertSame(['mda'], $this->row($all, $this->amasaman->id)['kpis']['billing']['target_missing']);
         $this->assertNull($all['total']['kpis']['billing']['efficiency']);
         $this->assertSame(32400 + 20800 + 10800, $all['total']['kpis']['billing']['actual']);
     }
@@ -63,26 +67,26 @@ class CommercialKpiTest extends CommercialTestCase
         $this->publishMonth($this->sampleMonth()->route('AMASAMAN', '4602', [BillingWorkbook::customer('100000000009')]));
 
         $targets = app(TargetService::class);
-        $targets->save($rcom, $this->accraWest->id, 2026, [$this->amasaman->id => ['billing' => '2592']]);
+        $targets->save($rcom, $this->accraWest->id, 2026, [$this->amasaman->id => ['private' => ['billing' => '216']]]);
 
         $july = $this->kpi()->overview($rcom, '2026-07', 'private');
         $amasaman = $this->row($july, $this->amasaman->id)['kpis']['billing'];
 
         $this->assertSame(2, $july['ytd_months']);
         $this->assertSame(21600 + 32400, $amasaman['ytd_actual']);
-        $this->assertSame(43200, $amasaman['ytd_target'], 'annual x 2 months uploaded / 12');
+        $this->assertSame(43200, $amasaman['ytd_target'], 'the monthly value x the 2 months uploaded');
         $this->assertSame(125.0, $amasaman['ytd_efficiency']);
         $this->assertSame(50.0, $amasaman['change'], 'GH¢ 324 against GH¢ 216 last month');
         $this->assertSame('2026-06', $july['previous_month']);
         $this->assertFalse($july['gap_before']);
         $this->assertNull($july['total']['kpis']['billing']['target'], 'blank unless every district with figures has a target');
 
-        $targets->save($rcom, $this->accraWest->id, 2026, [$this->sowutuom->id => ['billing' => '1200'], $this->odorkor->id => ['billing' => '1200']]);
+        $targets->save($rcom, $this->accraWest->id, 2026, [$this->sowutuom->id => ['private' => ['billing' => '100']], $this->odorkor->id => ['private' => ['billing' => '100']]]);
         $july = $this->kpi()->overview($rcom, '2026-07', 'private');
-        $this->assertSame((259200 + 120000 + 120000) / 12, $july['total']['kpis']['billing']['target'], 'Darkuman has no figures this year, so it is not needed');
+        $this->assertSame(21600 + 10000 + 10000, $july['total']['kpis']['billing']['target'], 'Darkuman has no figures this year, so it is not needed');
 
         // A year with no target has none: 2027 never borrows 2026.
-        $this->assertNull($this->kpi()->targetFor('billing', $targets->forYear([$this->amasaman->id], 2027)[$this->amasaman->id]['billing'], 1));
+        $this->assertNull($this->kpi()->targetFor('billing', $targets->forYear([$this->amasaman->id], 2027)[$this->amasaman->id]['private']['billing'], 1));
     }
 
     public function test_a_skipped_month_is_flagged(): void

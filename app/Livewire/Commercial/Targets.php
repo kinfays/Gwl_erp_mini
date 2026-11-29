@@ -4,6 +4,7 @@ namespace App\Livewire\Commercial;
 
 use App\Livewire\Commercial\Concerns\ScopesCommercialByActor;
 use App\Livewire\Concerns\EnforcesModuleAccess;
+use App\Models\Region;
 use App\Services\Commercial\CommercialKpiService;
 use App\Services\Commercial\Money;
 use App\Services\Commercial\TargetService;
@@ -12,9 +13,13 @@ use Livewire\Attributes\Url;
 use Livewire\Component;
 
 /**
- * Commercial > Targets (docs/23-module-commercial.md): the RCOM picks a year and types the annual PRIVATE target of every
- * district of the region for sales (m3), billing and collection (GH¢). The region total is shown as the sum, and only when
- * every district has one (CommercialKpiService). All rules are TargetService's; who may do it is CommercialScope's.
+ * Commercial > Monthly targets (docs/23-module-commercial.md section 5.8): a year picker and, per district of the region on
+ * screen, ONE monthly value for each KPI (sales m3, billing and collection GH¢) and each group (Private, Government (MDAs)),
+ * which is the target of every month of that year. Total (Private + Government) and the year (x12) are shown, never typed.
+ *
+ * Everyone with commercial.view reads the targets of their reach (a district user only their own district). Only the RCOM of
+ * the region and super_admin edit: the inputs are rendered for them only, and TargetService refuses anyone else anyway. All
+ * rules are TargetService's and CommercialKpiService's; who may do it is CommercialScope's.
  */
 class Targets extends Component
 {
@@ -24,17 +29,18 @@ class Targets extends Component
     #[Url(except: null)]
     public $year = null;
 
-    /** @var array<int|string, array{sales: string, billing: string, collection: string}> typed values by district id */
+    /** @var array<int|string, array<string, array{sales: string, billing: string, collection: string}>> typed values [district][segment][kpi] */
     public array $rows = [];
+
+    /** Set when the inputs were filled from last year (nothing is saved until Save). */
+    public ?int $copiedFrom = null;
 
     public function mount(): void
     {
         $this->enforceCommercial();
-        $this->guard('commercial.view', 'commercial.manage_targets');
-        abort_unless($this->scope()->mayManageTargets($this->actor()), 403, 'Targets are set by the regional office.');
+        $this->guard('commercial.view');
 
         $this->year = $this->validYear($this->year);
-        $this->regionId = $this->picksRegion() ? $this->scope()->writableRegions($this->actor())->orderBy('region_name')->value('regions.id') : null;
         $this->load();
     }
 
@@ -49,30 +55,73 @@ class Targets extends Component
         $this->load();
     }
 
+    /** Fills the inputs with last year's values; nothing is saved until Save targets. */
+    public function copyLastYear(TargetService $targets): void
+    {
+        abort_unless($this->editable(), 403, 'Targets are set by the regional office.');
+        $districts = $this->districts();
+        $last = $targets->forYear($districts->pluck('id'), (int) $this->year - 1);
+
+        if (! collect($last)->flatten()->contains(fn ($value) => $value !== null)) {
+            $this->dispatch('toast', type: 'info', message: 'There are no targets for '.((int) $this->year - 1).' to copy.');
+
+            return;
+        }
+
+        foreach ($districts as $district) {
+            $this->rows[$district->id] = $this->inputs($last[$district->id]);
+        }
+
+        $this->copiedFrom = (int) $this->year - 1;
+        $this->resetErrorBag();
+        $this->dispatch('targets-changed');
+    }
+
     public function save(TargetService $targets): void
     {
         $this->guard('commercial.manage_targets');
-        $regionId = $this->writeRegionId();
+        abort_unless($this->regionOnScreen(), 404);
 
-        $changed = $this->run(fn () => $targets->save($this->actor(), $regionId, (int) $this->year, $this->rows), 'rows');
+        $changed = $this->run(fn () => $targets->save($this->actor(), $this->regionOnScreen(), (int) $this->year, $this->rows), 'rows');
 
         $this->resetErrorBag();
+        $this->copiedFrom = null;
         $this->load();
+        $this->dispatch('targets-saved');
         $this->dispatch('toast', type: 'success', message: $changed > 0
-            ? 'Targets for '.$this->year.' saved ('.$changed.' '.($changed === 1 ? 'district' : 'districts').' changed).'
+            ? 'Monthly targets for '.$this->year.' saved ('.$changed.' '.($changed === 1 ? 'value' : 'values').' changed).'
             : 'Nothing changed.');
     }
 
     public function render(CommercialKpiService $kpi, TargetService $targets)
     {
-        $regionId = $this->writeRegionId();
-        $districts = $this->districts($regionId);
-        $saved = $targets->forYear($districts->pluck('id'), (int) $this->year);
+        $districts = $this->districts();
+        $ids = $districts->pluck('id');
+        $saved = $targets->forYear($ids, (int) $this->year);
+        $groups = TargetService::SEGMENTS;
 
+        // Saved Total (Private + Government) and the region total of every column (CommercialKpiService's definitions).
         $totals = [];
+        $region = [];
 
         foreach (array_keys(CommercialKpiService::KPIS) as $field) {
-            $totals[$field] = $kpi->regionTarget($field, $saved, $districts->pluck('id'));
+            foreach ($districts as $district) {
+                $totals[$district->id][$field] = [
+                    'monthly' => $kpi->segmentTarget($saved[$district->id], 'all', $field),
+                    'missing' => $kpi->missingTargets($saved[$district->id], $field),
+                ];
+            }
+
+            foreach (array_merge($groups, ['all']) as $segment) {
+                $monthly = $kpi->regionTarget($field, $segment, $saved, $ids);
+                $region[$field][$segment] = ['monthly' => $monthly, 'year' => $kpi->yearTarget($field, $monthly)];
+            }
+        }
+
+        foreach ($totals as $id => $fields) {
+            foreach ($fields as $field => $total) {
+                $totals[$id][$field]['year'] = $kpi->yearTarget($field, $total['monthly']);
+            }
         }
 
         return view('livewire.commercial.targets', [
@@ -80,42 +129,64 @@ class Targets extends Component
             'districts' => $districts,
             'saved' => $saved,
             'totals' => $totals,
+            'region' => $region,
+            'editable' => $this->editable(),
             'years' => range((int) today()->year + 1, 2024),
-            'writableRegions' => $this->picksRegion() ? $this->scope()->writableRegions($this->actor())->orderBy('region_name')->get() : collect(),
+            'regionShown' => $this->regionOnScreen(),
+            'regionName' => $this->regionOnScreen() ? Region::query()->whereKey($this->regionOnScreen())->value('region_name') : null,
         ]);
     }
 
     protected function load(): void
     {
-        $districts = $this->districts($this->writeRegionId());
+        $districts = $this->districts();
         $saved = app(TargetService::class)->forYear($districts->pluck('id'), (int) $this->year);
         $this->rows = [];
+        $this->copiedFrom = null;
 
         foreach ($districts as $district) {
-            $this->rows[$district->id] = [
-                'sales' => Volume::input($saved[$district->id]['sales']),
-                'billing' => Money::input($saved[$district->id]['billing']),
-                'collection' => Money::input($saved[$district->id]['collection']),
-            ];
+            $this->rows[$district->id] = $this->inputs($saved[$district->id]);
         }
     }
 
-    /** The region written to: super_admin's pick inside the regions they may write for, else the user's own. */
-    protected function writeRegionId(): ?int
+    /** Stored values -> input text with thousands separators ("57,104.48"); blank for no target. */
+    protected function inputs(array $stored): array
     {
-        $writable = $this->scope()->writableRegions($this->actor());
+        $out = [];
 
-        if ($this->picksRegion() && $this->regionId && (clone $writable)->whereKey((int) $this->regionId)->exists()) {
-            return (int) $this->regionId;
+        foreach (TargetService::SEGMENTS as $segment) {
+            foreach (TargetService::KPIS as $kpi) {
+                $value = $stored[$segment][$kpi] ?? null;
+                $out[$segment][$kpi] = $value === null ? '' : ($kpi === 'sales' ? Volume::typedText($value) : Money::format((int) $value));
+            }
         }
 
-        return $writable->orderBy('region_name')->value('regions.id');
+        return $out;
     }
 
-    protected function districts(?int $regionId)
+    /** The region on screen: the reader's own, or the one picked (super_admin, Head Office reading every region). */
+    protected function regionOnScreen(): ?int
     {
+        return $this->scope()->regionFor($this->actor(), $this->regionId);
+    }
+
+    /** The RCOM of this region (own region, regional office) or super_admin. Everyone else reads only. */
+    protected function editable(): bool
+    {
+        $regionId = $this->regionOnScreen();
+
+        return $regionId !== null
+            && $this->scope()->mayManageTargets($this->actor())
+            && $this->scope()->writableRegions($this->actor())->whereKey($regionId)->exists();
+    }
+
+    /** The commercial districts of the region on screen that the viewer reaches (a district user: their own only). */
+    protected function districts()
+    {
+        $regionId = $this->regionOnScreen();
+
         return $regionId
-            ? $this->scope()->commercialDistricts()->where('districts.region_id', $regionId)->orderBy('district_name')->get()
+            ? $this->scope()->districtsIn($this->actor(), $regionId)->where('districts.region_id', $regionId)->orderBy('district_name')->get()
             : collect();
     }
 

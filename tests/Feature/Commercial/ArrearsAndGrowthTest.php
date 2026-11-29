@@ -105,7 +105,7 @@ class ArrearsAndGrowthTest extends CommercialTestCase
         $rows = $this->arrears()->debtors($this->rcom(), '2026-07', 'all', null, 'disconnected', '', 'balance_due', 'desc', 1)['rows'];
         $this->assertSame(['100000000001'], array_column($rows, 'account_no'));
         $this->assertSame('Disconnected, non-payment (DISN)', $rows[0]['status_label']);
-        $this->assertSame('Domestic metered (611)', $rows[0]['category_label']);
+        $this->assertSame('Domestic Metered (611)', $rows[0]['category_label']);
 
         foreach (['DISC', 'DISN', 'DISO', ' disc '] as $code) {
             $this->assertTrue(Vocabulary::isDisconnected($code), $code);
@@ -116,8 +116,8 @@ class ArrearsAndGrowthTest extends CommercialTestCase
         }
 
         $this->assertSame('Active, billing (ACTB)', Vocabulary::statusLabel('actb'));
-        $this->assertSame('Category 999', Vocabulary::categoryLabel('999'));
-        $this->assertSame('Ministries, departments and agencies (621)', Vocabulary::categoryLabel('621'));
+        $this->assertSame('Unknown (999)', Vocabulary::categoryLabel('999'));
+        $this->assertSame('Ministries\Departments\Agencies (621)', Vocabulary::categoryLabel('621'));
     }
 
     public function test_customer_rows_are_scoped_exactly_like_the_districts(): void

@@ -52,6 +52,8 @@ class ComUpload extends Model
         'live_period' => 'date',
         'checks' => 'array',
         'preview' => 'array',
+        // The month's collection lacks Prev Month Payment and Offset Payment (read before they were kept, or missing in the file).
+        'collection_partial' => 'boolean',
         'processed_at' => 'datetime',
         'published_at' => 'datetime',
         'voided_at' => 'datetime',

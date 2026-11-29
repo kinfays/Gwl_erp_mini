@@ -48,6 +48,30 @@ class Decimal
         return preg_match('/^-?\d+(\.\d+)?$/', $text) ? $text : null;
     }
 
+    /**
+     * A number a person typed -> plain decimal text without separators, or null. Accepts "57104.48", "57,104.48" and
+     * "57 104.48" (separators only between groups of three), at most $decimals decimals and $digits whole digits. Never
+     * negative, never a formula or a word.
+     */
+    public static function typed(mixed $value, int $decimals, int $digits): ?string
+    {
+        if ($value === null || is_bool($value) || is_array($value)) {
+            return null;
+        }
+
+        $text = str_replace("\u{00A0}", ' ', trim((string) $value));
+        $fraction = $decimals > 0 ? '(\.\d{1,'.$decimals.'})?' : '';
+
+        if (! preg_match('/^(\d+|\d{1,3}([, ]\d{3})+)'.$fraction.'$/', $text)) {
+            return null;
+        }
+
+        $plain = str_replace([',', ' '], '', $text);
+        $whole = ltrim(explode('.', $plain, 2)[0], '0');
+
+        return strlen($whole) > $digits ? null : $plain;
+    }
+
     /** Rounds half away from zero to $scale decimals. */
     public static function round(string $value, int $scale): string
     {

@@ -7,10 +7,11 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /**
  * The words of the billing file, each defined ONCE (docs/23-module-commercial.md section 2). BillingUploadService applies them
- * while it reads a file and stores the result (is_private, meter_status, bill_status, is_disconnected), so every query, screen,
+ * while it reads a file and stores the result (meter_status, bill_status, is_disconnected), so every query, screen,
  * count and export reads the stored values and never re-derives them.
  *
- *  - Private = service category 611 only; everything else is "Others". The module opens on Private.
+ *  - The customer groups (Private, MDAs, Others) are NOT defined here: CategoryGroups is the only place that maps a category to
+ *    its group. This class only names the switch (Private | MDAs | Others | All, Private first and the default).
  *  - Meter status: W working, F faulty, N no meter, U (or blank / anything else) unknown.
  *  - Bill status: REGULAR, UNBILLED, and both ESTIMATE and ESTIMATED count as ESTIMATED.
  *  - Account status: the billing system's four-letter codes (ACCOUNT_STATUSES). Disconnected = DISC, DISN or DISO.
@@ -19,16 +20,32 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  */
 class Vocabulary
 {
-    public const PRIVATE_CATEGORY = '611';
-
+    /**
+     * The same value as CategoryGroups::PRIVATE (a test pins it). Written as a literal on purpose: Pint's lowercase_keywords
+     * rule rewrites `const PRIVATE = CategoryGroups::PRIVATE` to `const private`, which breaks every self::PRIVATE.
+     */
     public const PRIVATE = 'private';
 
-    public const OTHERS = 'others';
+    public const MDA = CategoryGroups::MDA;
+
+    public const OTHERS = CategoryGroups::OTHERS;
 
     public const ALL = 'all';
 
-    /** The switch on every screen, Private first (the default). */
-    public const SEGMENTS = [self::PRIVATE => 'Private', self::OTHERS => 'Others', self::ALL => 'All'];
+    /**
+     * The switch on every screen, Private first (the default). "All" is never stored: it is the sum of the three groups. The
+     * group whose key is `mda` is "Government (MDAs)" here and "Government" in narrow table headings (SHORT_LABELS).
+     */
+    public const SEGMENTS = [self::PRIVATE => 'Private', self::MDA => 'Government (MDAs)', self::OTHERS => 'Others', self::ALL => 'All'];
+
+    /** Narrow table headings. "Total" is Private + Government (Others never counts towards a target). */
+    public const SHORT_LABELS = [self::PRIVATE => 'Private', self::MDA => 'Government', self::OTHERS => 'Others', self::ALL => 'Total'];
+
+    /** The label of the All view's efficiency: it is the Total (Private + Government) efficiency. */
+    public const TOTAL_EFFICIENCY_LABEL = 'Total (Private + Government), Others not included';
+
+    /** Old or loose spellings of the switch in a link (?segment=mdas, ?segment=MDA). An old Private link means the new Private group. */
+    public const SEGMENT_ALIASES = ['mdas' => self::MDA, 'other' => self::OTHERS];
 
     public const METER_WORKING = 'W';
 
@@ -71,94 +88,31 @@ class Vocabulary
     /** The three disconnected statuses. */
     public const DISCONNECTED_STATUSES = ['DISC', 'DISN', 'DISO'];
 
-    /**
-     * Service category names, by code, as the billing system lists them. A code that is not here is shown as "Category <code>"
-     * (999 appears in files but its name was not given).
-     */
-    public const CATEGORIES = [
-        '601' => 'Vacant',
-        '602' => 'Bulk supply free zones',
-        '605' => 'Tanker service',
-        '609' => 'Non residential',
-        '610' => 'Commercial water sale',
-        '611' => 'Domestic metered',
-        '612' => 'Commercial',
-        '613' => 'Industrial',
-        '614' => 'Private institution',
-        '615' => 'Sachet water',
-        '616' => 'Domestic sewer',
-        '617' => 'Commercial sewer',
-        '618' => 'Industrial sewer',
-        '619' => 'Institution sewer',
-        '620' => 'Security services',
-        '621' => 'Ministries, departments and agencies',
-        '622' => 'Metropolitan, municipal and district assemblies',
-        '623' => '1st cycle institution',
-        '624' => '2nd cycle institution',
-        '625' => 'Municipal sewer',
-        '626' => 'Government sewer',
-        '627' => 'Post & telecom',
-        '628' => 'Broadcasting',
-        '629' => '3rd cycle institution',
-        '630' => 'Bottled water and drinks',
-        '631' => 'Intra company sales',
-        '632' => 'Ports and harbours',
-        '633' => 'Bottled water and drinks sewer',
-        '635' => 'Tanker owners',
-        '641' => 'Standpipes',
-        '642' => 'Hand pumps',
-        '643' => 'Metered standpipes',
-        '651' => 'Reconnection fee',
-        '652' => 'New service connection fee',
-        '653' => 'Meter rent charges',
-        '654' => 'Transport charges',
-        '662' => 'Rental from G. House',
-        '672' => 'Transport hire',
-        '674' => 'Other revenue',
-    ];
-
-    public static function isPrivate(?string $category): bool
-    {
-        return self::category($category) === self::PRIVATE_CATEGORY;
-    }
-
-    /** "611", " 611 ", 611.0 -> "611". */
-    public static function category(mixed $category): string
-    {
-        $text = trim((string) $category);
-
-        return preg_match('/^\d+(\.0+)?$/', $text) ? (string) (int) $text : strtoupper($text);
-    }
-
-    public static function segmentOf(?string $category): string
-    {
-        return self::isPrivate($category) ? self::PRIVATE : self::OTHERS;
-    }
-
+    /** A switch value from a link or the screen: private | mda | others | all (anything else is Private, the default). */
     public static function segment(?string $segment): string
     {
-        return array_key_exists((string) $segment, self::SEGMENTS) ? (string) $segment : self::PRIVATE;
-    }
+        $value = strtolower(trim((string) $segment));
+        $value = self::SEGMENT_ALIASES[$value] ?? $value;
 
-    /** Efficiency (actual against target) exists only on the Private view: targets apply to Private only. */
-    public static function hasTargets(string $segment): bool
-    {
-        return $segment === self::PRIVATE;
+        return array_key_exists($value, self::SEGMENTS) ? $value : self::PRIVATE;
     }
 
     /**
-     * Narrows a fact or customer query to a segment, by the stored flag (`is_private` on customer and category rows, `segment`
-     * on route and meter rows).
+     * Whether a view has targets and efficiency: Private and Government (MDAs) have their own, All shows the Total (Private +
+     * Government) one; Others has none.
      */
-    public static function applySegment(EloquentBuilder|QueryBuilder $query, string $segment, string $column = 'is_private'): EloquentBuilder|QueryBuilder
+    public static function hasTargets(string $segment): bool
     {
-        if ($segment === self::ALL) {
-            return $query;
-        }
+        return in_array($segment, [self::PRIVATE, self::MDA, self::ALL], true);
+    }
 
-        return str_ends_with($column, 'segment')
-            ? $query->where($column, $segment)
-            : $query->where($column, $segment === self::PRIVATE);
+    /**
+     * Narrows a FACT query to a group by its stored `segment` (written from CategoryGroups when the facts are built). Customer
+     * rows have no stored group: narrow them with CategoryGroups::applyToCustomers().
+     */
+    public static function applySegment(EloquentBuilder|QueryBuilder $query, string $segment, string $column = 'segment'): EloquentBuilder|QueryBuilder
+    {
+        return $segment === self::ALL ? $query : $query->where($column, $segment);
     }
 
     public static function meterStatus(mixed $raw): string
@@ -214,16 +168,10 @@ class Vocabulary
         return isset(self::ACCOUNT_STATUSES[$code]) ? self::ACCOUNT_STATUSES[$code].' ('.$code.')' : (string) $accountStatus;
     }
 
-    /** "611" -> "Domestic metered (611)"; an unnamed code -> "Category 621". */
+    /** "611" -> "Domestic Metered (611)" (the names live in com_category_groups, read by CategoryGroups). */
     public static function categoryLabel(?string $category): string
     {
-        $code = self::category($category);
-
-        if ($code === '') {
-            return '-';
-        }
-
-        return isset(self::CATEGORIES[$code]) ? self::CATEGORIES[$code].' ('.$code.')' : 'Category '.$code;
+        return CategoryGroups::label($category);
     }
 
     public static function isSentinelDate(string $ymd): bool
@@ -234,5 +182,11 @@ class Vocabulary
     public static function segmentLabel(string $segment): string
     {
         return self::SEGMENTS[$segment] ?? self::SEGMENTS[self::PRIVATE];
+    }
+
+    /** "Private", "Government", "Others", "Total" (for narrow table headings). */
+    public static function shortLabel(string $segment): string
+    {
+        return self::SHORT_LABELS[$segment] ?? self::SHORT_LABELS[self::PRIVATE];
     }
 }
