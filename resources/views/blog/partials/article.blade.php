@@ -41,10 +41,6 @@
                     <x-ui.icon name="copy" />
                     <span x-text="done ? '{{ __('Link copied') }}' : '{{ __('Copy link') }}'">{{ __('Copy link') }}</span>
                 </button>
-                <button type="button" class="b-btn b-btn-ghost" onclick="window.print()">
-                    <x-ui.icon name="printer" />
-                    {{ __('Print') }}
-                </button>
                 @if ($canManage)
                     <a class="b-btn" href="{{ route('blog.edit', $post) }}"><x-ui.icon name="pencil" /> {{ __('Edit') }}</a>
                 @endif

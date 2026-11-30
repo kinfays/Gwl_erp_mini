@@ -1868,44 +1868,16 @@ html {
         border-bottom: 1px solid #000;
     }
 
-    .b-art-head h1 {
-        font-size: 24pt;
+    /* Article pages cannot be printed (Ctrl+P or the browser menu): everything is left out and one line says so. */
+    body.b-noprint > * {
+        display: none !important;
     }
 
-    .bm-prose {
+    body.b-noprint::before {
+        content: 'Printing is turned off for Regional Blog articles.';
         display: block;
-        font-size: 11.5pt;
-        color: #000;
-    }
-
-    .bm-prose a {
-        color: #000;
-        text-decoration: none;
-    }
-
-    .bm-prose a[href^='http']::after {
-        content: ' (' attr(href) ')';
-        font-size: 0.8em;
-        word-break: break-all;
-    }
-
-    .bm-prose a.bm-lightbox::after {
-        content: none !important;
-    }
-
-    .bm-figure,
-    .bm-gallery figure,
-    .bm-prose table {
-        break-inside: avoid;
-    }
-
-    .bm-gallery-carousel {
-        display: block;
-        overflow: visible;
-    }
-
-    .bm-video {
-        display: none;
+        padding: 2rem;
+        font-size: 14pt;
     }
 }
 
@@ -2058,7 +2030,6 @@ html {
 }
 
 @media print {
-    .b-engage,
     .b-like {
         display: none;
     }

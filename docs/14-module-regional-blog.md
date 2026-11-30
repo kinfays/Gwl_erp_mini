@@ -65,10 +65,12 @@ writers a "Manage" link. Under it a section strip: All, Activities, Meetings, Wo
   stream (thumbnail, kind, headline, two-line teaser, date, district, reading time) with Newer / Older paging, and a sidebar with
   **Upcoming events** (future `event_date`, soonest first), **Pinned**, **Browse by district** and **Topics** (tags). A story is never shown
   twice on the page. A cover with a **focal point** is cropped around it on cards.
-* **Article:** kind, headline, standfirst, byline (author, date, district, reading time), copy-link and print buttons, cover with
+* **Article:** kind, headline, standfirst, byline (author, date, district, reading time), a copy-link button, cover with
   caption and credit, an **event details** box (date, venue, district) when set, the body in a ~70-character reading column with
   figures, galleries, tables and videos, tags, older / newer links, "More from <district>" and related articles. Everything is from
-  the **same region**. A print stylesheet drops the chrome and prints the links.
+  the **same region**. **Articles cannot be printed**: there is no print button, and printing from the browser gives only the line "Printing is
+  turned off for Regional Blog articles" (`x-blog-layout :printable="false"`, `.b-noprint` in `blog.css`). The other blog pages still print,
+  without the chrome. This is a deterrent, not protection: screenshots, copy and paste and a changed stylesheet still work.
 * **Photo gallery:** the pictures of published articles of the region, grouped by article, newest first; each opens the lightbox and the
   title links to the article.
 * **Lightbox:** a small dependency-free viewer: arrow keys, Home/End, Esc, Tab kept inside, swipe on touch screens, caption and
@@ -412,7 +414,8 @@ Run once after a deploy, as a PR officer (and once as an ordinary reader).
     offers "Load their version" or "Save mine over theirs".
 13. **Preview:** "Preview as readers see it" shows the real reader layout for what is on screen; close it with Esc or the button.
 14. **Privacy:** as a reader of another region, the article and picture addresses answer "not found"; a draft's pictures are not shown to readers.
-15. **Print:** print an article: no masthead, sidebar or buttons; links are written out after their text.
+15. **Print:** the article page has no print button, and Ctrl+P (or Print in the browser menu) previews only "Printing is turned off for
+    Regional Blog articles." Check with the picture viewer open too. The front page still prints.
 16. **Dark mode and keyboard:** switch the theme; every control can be reached by Tab and shows a focus outline.
 17. **Unread badge:** as a reader with unread articles, the Blog link in the ERP header shows a number a moment after the page loads (not before).
     Open one article in the blog tab, switch back to the ERP tab: within a few seconds (on focus) the number goes down by one; at 0 it disappears.

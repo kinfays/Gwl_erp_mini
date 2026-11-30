@@ -216,8 +216,11 @@ class BlogPagesTest extends BlogTestCase
         $this->assertStringContainsString('<article class="b-article">', $html);
         $this->assertStringContainsString('rel="canonical"', $html);
         $this->assertStringContainsString('Copy link', $html);
-        $this->assertStringContainsString('window.print()', $html);
-        $this->assertStringContainsString('@media print', file_get_contents(resource_path('css/blog.css')), 'a print stylesheet exists');
+        $this->assertStringNotContainsString('window.print()', $html, 'no print button');
+        $this->assertStringContainsString('<body class="blog-body b-noprint">', $html, 'the browser\'s own print is turned off too');
+        $this->assertStringContainsString('body.b-noprint > *', file_get_contents(resource_path('css/blog.css')));
+        // Only article pages: the front page can still be printed.
+        $this->actingAs($this->reader())->get(route('blog.home'))->assertOk()->assertDontSee('b-noprint');
     }
 
     public function test_the_address_is_found_by_id_whatever_the_slug_says(): void

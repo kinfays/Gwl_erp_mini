@@ -1,4 +1,4 @@
-<x-blog-layout :title="$post->title" :active="'category:'.$post->category" :region-name="$regionName ?? $post->region?->region_name" :description="$post->teaser(200)">
+<x-blog-layout :title="$post->title" :active="'category:'.$post->category" :region-name="$regionName ?? $post->region?->region_name" :description="$post->teaser(200)" :printable="false">
     @push('head')
         <link rel="canonical" href="{{ $post->url() }}">
     @endpush

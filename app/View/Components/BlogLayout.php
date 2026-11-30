@@ -21,6 +21,8 @@ class BlogLayout extends Component
         public ?string $regionName = null,
         public ?string $description = null,
         public bool $wide = false,
+        // False on an article page: printing it gives only a "printing is turned off" line (blog.css, .b-noprint).
+        public bool $printable = true,
     ) {}
 
     public function render(): View

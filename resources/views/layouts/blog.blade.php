@@ -19,7 +19,7 @@
         @livewireStyles
         @stack('head')
     </head>
-    <body class="blog-body">
+    <body @class(['blog-body', 'b-noprint' => ! $printable])>
         <a href="#main-content" class="b-skip">{{ __('Skip to the articles') }}</a>
 
         <header class="b-mast">
