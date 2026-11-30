@@ -93,6 +93,16 @@ class CommercialController extends Controller
         return view('commercial.page', ['screen' => 'commercial.targets', 'title' => 'Commercial: monthly targets']);
     }
 
+    /** Non-revenue water (NrwService): commercial.view_nrw (route, here, and the component) and some reach. */
+    public function nrw(Request $request, CommercialScope $scope): View
+    {
+        $this->enforceCommercial($request);
+        abort_unless(config('gwl.distribution_module_enabled'), 404);
+        abort_unless($scope->can($request->user(), 'commercial.view_nrw'), 403, 'You do not have access to the NRW figures.');
+
+        return view('commercial.page', ['screen' => 'commercial.nrw', 'title' => 'Commercial: non-revenue water (NRW)']);
+    }
+
     /** The category groups (Private / MDAs / Others): super_admin only, re-checked by the screen and CategoryGroups::save(). */
     public function categories(Request $request): View
     {

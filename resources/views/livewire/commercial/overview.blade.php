@@ -1,15 +1,20 @@
-@php
-    $fmt = \App\Services\Commercial\Format::class;
-    $monthLabel = $context['month'] ? \App\Services\Commercial\Period::label(\App\Services\Commercial\Period::fromKey($context['month'])) : null;
-@endphp
+{{-- Two tabs in the URL (?tab=): the Overview below, and the Dashboard (partials/dashboard, DashboardService's payload). --}}
 <div>
+@if ($tab === 'dashboard')
+    @include('livewire.commercial.partials.dashboard')
+@else
+    @php
+        $fmt = \App\Services\Commercial\Format::class;
+        $monthLabel = $context['month'] ? \App\Services\Commercial\Period::label(\App\Services\Commercial\Period::fromKey($context['month'])) : null;
+    @endphp
     <x-ui.page-header title="Commercial overview" :description="'Sales, billing and collection'.($monthLabel ? ' for '.$monthLabel : '').($context['region_name'] ? ', '.$context['region_name'] : '').'.'">
-        @if ($overview && $canExport)
-            <x-slot:actions>
+        <x-slot:actions>
+            @include('livewire.commercial.partials.overview-tabs')
+            @if ($overview && $canExport)
                 <x-ui.button :href="route('commercial.export', ['report' => 'overview', 'format' => 'xlsx', 'month' => $context['month'], 'segment' => $segment, 'region' => $picksRegion ? $regionId : null])" file="xlsx">Excel</x-ui.button>
                 <x-ui.button :href="route('commercial.export', ['report' => 'overview', 'format' => 'pdf', 'month' => $context['month'], 'segment' => $segment, 'region' => $picksRegion ? $regionId : null])" file="pdf">PDF</x-ui.button>
-            </x-slot:actions>
-        @endif
+            @endif
+        </x-slot:actions>
     </x-ui.page-header>
 
     @include('livewire.commercial.partials.reach-notice')
@@ -108,4 +113,5 @@
             </p>
         @endif
     @endif
+@endif
 </div>

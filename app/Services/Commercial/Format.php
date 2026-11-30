@@ -40,6 +40,30 @@ class Format
         return $ratio === null ? '-' : number_format($ratio * 100, $decimals).'%';
     }
 
+    /**
+     * A short figure for a card (no unit: the label carries it): "6.38M", "33.1K", "512". Sales are m3, billing and collection
+     * GH¢ (from pesewas), `count` a number of customers. Display only; "-" for no figure.
+     */
+    public static function compact(string $kpi, string|int|null $value): string
+    {
+        if ($value === null) {
+            return '-';
+        }
+
+        $plain = match ($kpi) {
+            'sales' => Volume::normalise($value),
+            'count' => (string) (int) $value,
+            default => bcdiv((string) (int) $value, '100', 2),
+        };
+        $size = ltrim($plain, '-');
+
+        return match (true) {
+            bccomp($size, '1000000', 3) >= 0 => Decimal::format(bcdiv($plain, '1000000', 6), 2).'M',
+            bccomp($size, '1000', 3) >= 0 => Decimal::format(bcdiv($plain, '1000', 6), 1).'K',
+            default => Decimal::format($plain, 0),
+        };
+    }
+
     public static function count(?int $value): string
     {
         return $value === null ? '-' : number_format($value);

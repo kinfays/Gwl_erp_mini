@@ -42,6 +42,16 @@ class DistributionController extends Controller
         return view('distribution.district', ['districtId' => $found->id]);
     }
 
+    /** Non-revenue water, volumes only (NrwService): distribution.view_nrw (route, here, and the component). */
+    public function nrw(Request $request, DistributionScope $scope): View
+    {
+        $this->enforceDistribution($request);
+        abort_unless(config('gwl.commercial_module_enabled'), 404);
+        abort_unless($scope->can($request->user(), 'distribution.view_nrw'), 403, 'You do not have access to the NRW figures.');
+
+        return view('distribution.nrw');
+    }
+
     protected function enforceDistribution(Request $request): void
     {
         abort_unless(config('gwl.distribution_module_enabled'), 404);

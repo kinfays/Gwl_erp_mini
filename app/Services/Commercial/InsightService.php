@@ -16,9 +16,11 @@ class InsightService
     public function __construct(protected CommercialScope $scope) {}
 
     /**
+     * $nrw: the NRW lines of the month, already worded by NrwService::insights() (it decides whether the viewer gets any).
+     *
      * @return list<array{tone: string, text: string, route: string, params: array}>
      */
-    public function thingsToLookAt(User $user, array $overview, ?array $mda = null): array
+    public function thingsToLookAt(User $user, array $overview, ?array $mda = null, array $nrw = []): array
     {
         if (empty($overview['districts']) || ! ($overview['uploaded'] ?? false)) {
             return [];
@@ -92,6 +94,8 @@ class InsightService
         if ($disconnected > 0 && $this->scope->seesCustomers($user)) {
             $items[] = ['tone' => 'info', 'text' => number_format($disconnected).' disconnected '.($disconnected === 1 ? 'account is' : 'accounts are').' on the books: see which still owe.', 'route' => 'commercial.debtors', 'params' => ['month' => $month, 'list' => 'disconnected']];
         }
+
+        array_push($items, ...$nrw);
 
         $order = ['danger' => 0, 'warning' => 1, 'info' => 2];
         usort($items, fn ($a, $b) => $order[$a['tone']] <=> $order[$b['tone']]);

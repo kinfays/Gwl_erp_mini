@@ -147,7 +147,8 @@ except the Head Office district and the region's regional office district (both 
 ## 4. Roles and permissions
 
 Permissions (module `commercial`): `commercial.view`, `commercial.view_customers` (account names, numbers and balances),
-`commercial.upload`, `commercial.manage_targets`, `commercial.export`.
+`commercial.upload`, `commercial.manage_targets`, `commercial.export`, and `commercial.view_nrw` (non-revenue water, read-only,
+all four roles below; section 13).
 
 | Role | Permissions | Where it may be given (`RoleGrantPolicy`) |
 | --- | --- | --- |
@@ -208,7 +209,7 @@ part of a slashed ERP name (`KANESHIE` = "Kaneshie/ Awudome District"). Exactly 
 
 ## 6. Screens (Livewire, thin; every number from a service)
 
-- **Overview** (`commercial.home`): month picker (latest uploaded month by default), Private / Government (MDAs) / Others / All;
+- **Overview** (`commercial.home`; a second tab, **Dashboard**, is section 14): month picker (latest uploaded month by default), Private / Government (MDAs) / Others / All;
   three cards (Sales, Billing, Collection) with actual, the month's target (the year's monthly value), efficiency ring, the
   share of the year's target so far, and an arrow on the previous uploaded month. The cards follow the switch: Private and
   Government their own target, Others no target and no efficiency, All the Total target and efficiency ("Total (Private +
@@ -308,6 +309,7 @@ part of a slashed ERP name (`KANESHIE` = "Kaneshie/ Awudome District"). Exactly 
 | `GWL_COMMERCIAL_PENDING_KEEP_DAYS` | `7` | A checked upload nobody published is discarded after this |
 | `GWL_COMMERCIAL_EXPORT_MAX_ROWS` / `_PDF_MAX_ROWS` | `20000` / `1500` | Download caps |
 | `GWL_COMMERCIAL_CACHE_SECONDS` | `600` | Cache of the computed figures (keyed by the books version) |
+| `GWL_COMMERCIAL_DASHBOARD_MAX_MONTHS` | `24` | Longest report period of the Overview's Dashboard tab (section 14) |
 | `GWL_COMMERCIAL_DISTRICT_ALIASES` | empty | `FILE NAME=ERP district name;...` |
 
 **Operations.** After deploying the category groups: `php artisan migrate`, then `php artisan commercial:rebuild-facts`.
@@ -402,3 +404,192 @@ offices; `Tests\Support\Commercial\BillingWorkbook` writes a small xlsx in the r
   `?segment` values, the MDAs view and the Overview's MDAs line and unmapped notice.
 - `RankingsTrendsAndPruneTest`: `rankingPeers()` columns, ties, no-target districts, the sentence; trends with fewer and
   with 3 months, meter health; the prune command and its retention setting.
+- `NrwCalculationTest`, `NrwAccessTest` (both on `NrwTestCase`): see section 13.
+- `CommercialDashboardTest`: the Dashboard tab (section 14): period sums, To-month snapshots, target x live months (a
+  skipped month not counted), Others and a year without a target, previous period and none, swap / fallback / 24-month cap,
+  year to date unchanged, 12-month gaps, groups = All, heat rows (districts, own routes, district + code), bands, summaries,
+  district user's peer data (ranking columns pinned), 404 District select, every kind of reach, arrears ages permission,
+  each tab's own queries, the cache key, the flag, and the PDF (type, permission, 404, layout from the screen's payload,
+  audit row of ids and counts).
+
+## 13. Non-revenue water (NRW, added 29 Nov 2026)
+
+NRW for a district and a month = water supplied minus water billed, as a share of water supplied. **Every NRW figure is
+indicative**: the bill month and the meter month carry the same label but are not the same instant. There is **no NRW
+target** (no setting, no column): ranking and trend only.
+
+**It needs BOTH modules.** With `GWL_COMMERCIAL_MODULE_ENABLED` or `GWL_DISTRIBUTION_MODULE_ENABLED` off, no NRW route,
+sidebar entry, Overview line or export exists (routes register at boot); a component mounted anyway says which module is off
+and shows nothing else. `NrwService::enabled()` is the one test.
+
+### 13.1 One calculation: `Services/Commercial/NrwService`
+
+The Commercial NRW screen, its charts, the ranking, the Overview's "Things to look at", both exports and the Distribution NRW
+view all call it. Never add a second implementation (no SQL twin, nothing in Blade or Livewire).
+
+| Figure | Definition |
+| --- | --- |
+| `supplied_m3` | The SIV **Volume supplied** Distribution STORED (`dist_siv_readings.volume_supplied`, written only by `SivService::supplied()`). Read only through `Services/Distribution/SupplyReader`; NRW never recomputes Final - Initial and Commercial never queries the SIV table (a test scans the Commercial folders). |
+| `billed_m3` | Sales (the `Consume` m3) of **ALL customers** (Private + MDAs + Others), from the facts of the live upload (`FactReader::districtFiguresBySegment()` + `CommercialKpiService::pick(..., 'all')`). Never Private only; never the customer rows. |
+| `nrw_m3` | supplied - billed (bcmath, scale 3). A negative one (billed more than supplied) is kept as it is and flagged "check meters or timing" (`negative`), never clipped to 0. |
+| `nrw_pct` | nrw_m3 / supplied x 100, one decimal; `null` ("-") unless supplied > 0. |
+| `billed_per_100_supplied` | billed / supplied x 100; same rule. |
+| `estimated_share` | Estimated bills / customers, the billing analytics' definition (`CommercialKpiService::share()`, as on Trends). It is a share of CUSTOMERS, not of billed volume (the facts keep no estimated volume). Commercial only. |
+| `billed_rate` | Billing for the period (Month Total, all customers) / billed m3, in pesewas per m3. Needs `commercial.view`. |
+| `value_lost` | nrw_m3 x billing / billed m3, in pesewas, **only when nrw_m3 > 0 and billed > 0**, else blank. Indicative. Needs `commercial.view`. |
+
+**Join.** By `district_id` only (SIV says "Darkuman/ Gbawe District", the file `DARKUMAN/GBAWE`; the file name meets the ERP
+district in `DistrictResolver` as before). A district with only one side shows the missing side as a status, never as 0.
+
+**Status** (exactly one per district-month, the first that applies, `NrwService::STATUS_ORDER`):
+
+1. `no_supply`: SIV not entered (no live reading).
+2. `no_billing`: no live upload of the region for the month, or the district is not in it.
+3. `supply_not_positive`: Volume supplied is zero or negative.
+4. `reading_gap`: the Initial reading differs from the Final of the district's previous live reading by more than
+   `NrwService::GAP_TOLERANCE` (0.010 m3, the one tolerance). A first month has no gap.
+5. `ok`.
+
+Only `ok` rows are ranked and added into a region total; `reading_gap` and `supply_not_positive` rows still show their NRW
+with the warning (never hidden, never corrected). SIV itself enforces one continuous meter (Initial = previous Final), so
+`reading_gap` can only come from data changed outside `SivService` (an import or a direct fix): it is a safety net.
+
+**Region total** = the same `evaluate()` on the summed inputs of the `ok` districts (supplied, billed, billing, estimated,
+customers); the others are listed under it with their status. **Trend**: the 12 months ending at the month on screen, per
+district and for the region (each month's `ok` districts); a non-ok month is a gap (`null`) with its reason. The optional
+3-month rolling NRW % = (sum of NRW m3) / (sum of supplied m3) of the window, only when all three months are `ok`.
+
+**Months**: the region's live billing months plus the months with SIV in its districts, newest first. Default: the latest
+month present on both sides.
+
+**Caching**: the payload (arrays and scalars only) is cached `gwl.commercial_cache_seconds`, keyed by the viewer's reach
+(`CommercialScope::keyFor()` or `DistributionScope::keyFor()`), the region, the month, whether money is shown, the district
+ids, `CommercialBooksVersion` AND `DistributionBooksVersion` (new: bumped by `SivService` after every record, edit and void).
+A change on either side is seen the next time it is read.
+
+### 13.2 Screens and access
+
+- **Commercial > Non-revenue water** (`commercial.nrw`, `/commercial/nrw`, `commercial.view_nrw`): region and month pickers;
+  the district table (supplied, billed, NRW m3, NRW %, billed per 100 supplied, estimated bills %, billed rate and value of
+  water lost with `commercial.view`, status chip, note); the region total row (OK districts, footnote); the 12-month trend
+  (region or a district, NRW % line with the optional rolling line, NRW m3 bars; gaps carry their reason in the tooltip and
+  the table view); the ranking. A district name opens its District page (only with `commercial.view`). Reach is
+  `CommercialScope` (a district picked for the trend is re-resolved inside it: 404 outside). It is a sidebar entry beside
+  Trends: the module has no Billing or Collection tabs (those are KPI cards on the Overview).
+- **Ranking** (`NrwService::rankingPeers()`): the second and last use of `CommercialScope::peerDistricts()` (asked with
+  `commercial.view_nrw`), the viewer's region's commercial districts (never Head Office or the regional office), `ok` months
+  only, NRW % lowest first, ties share a rank, one month. Each row carries ONLY `NrwService::RANK_COLUMNS` (`name`,
+  `nrw_pct`, `rank`, `is_you`); nothing else about a peer (not a status, a volume or how many are unranked).
+- **Overview "Things to look at"** (`NrwService::insights()`, handed to `InsightService`): the highest NRW % of the month,
+  the districts with no supply entered, a reading gap, a supply that is not positive, a negative NRW. Only for holders of
+  `commercial.view_nrw`, and only once Distribution has recorded some supply in the region in the last 12 months.
+- **Exports** (`commercial.export.nrw`, `/commercial/export/nrw/{xlsx|pdf}?month=&region=`): `commercial.export` AND
+  `commercial.view_nrw` (route and controller); layout `CommercialExportService::nrw()` through the shared
+  `TitledReportExport` / `exports.report-pdf` (text stays text, figures are number cells, "-" for no figure); money columns
+  only with `commercial.view`; cap `gwl.nrw_export_max_rows` (`GWL_NRW_EXPORT_MAX_ROWS`, 2000, district rows + trend rows);
+  one audit row `commercial.export_nrw_{format}` with the period, region id and counts only.
+- **Distribution > Non-revenue water**: docs/22-module-distribution.md section 12 (same service, volumes only).
+- The shared chart (`x-ui.chart`) gained `gaps` (keep `null` as a gap instead of 0) and `notes` (a reason per label, in the
+  tooltip and the table view); other charts are unchanged.
+
+| Permission | Granted to | Meaning |
+| --- | --- | --- |
+| `commercial.view_nrw` | `super_admin`, `regional_commercial_manager`, `commercial_officer`, `district_manager` | The Commercial NRW screen, read-only, same reach as `commercial.view`. Value of water lost and the billed rate also need `commercial.view`: without it the payload has no money keys at all. |
+| `distribution.view_nrw` | `super_admin`, `distribution_officer`, `district_manager` | The Distribution NRW view (volumes only). |
+
+Granted by migration `2026_11_29_000002_seed_nrw_permissions` (no table) and mirrored in `PermissionSeeder`,
+`CommercialRolePermissionSeeder` and `DistributionRolePermissionSeeder`. Every role concerned already had its module, so no
+`module_access` row and no `RoleGrantPolicy` change was needed (the roles' location rules are unchanged).
+
+**Acceptance check (local data, 29 Nov 2026).** Amasaman, September 2026: supplied 70,024.500 m3 (SIV Initial 3,804,929.72,
+Final 3,874,954.22), billed 30,002.000 m3 (All: Private 29,613 + MDAs 389 + Others 0), NRW 40,022.500 m3 = **57.2 %**.
+2026, January to November, the 11 commercial districts of Accra West, Western and Ashanti (121 district-months): 117
+`no_supply`, 1 `no_billing` (Amasaman October: SIV in, no October upload), 0 `supply_not_positive`, 0 `reading_gap`, 3 `ok`
+(Amasaman July to September). Only Amasaman has SIV so far.
+
+## 14. Dashboard tab (added 30 Nov 2026)
+
+Commercial > Overview has two tabs in the page header, plain links with `aria-current="page"`: **Overview** (the page of
+section 6, unchanged) and **Dashboard** (`commercial.home?tab=dashboard`; any other `tab` value is the Overview). No new route
+name, sidebar item or permission: anyone who opens the Overview opens the Dashboard, and the sidebar's Overview item stays
+active on both. Each tab runs only its own queries (the Overview never builds the dashboard payload and the other way round),
+and the Overview's `month` and the Dashboard's `from` / `to` are separate.
+
+### 14.1 The report period (`DashboardService::period()`)
+
+- `from` and `to` (`YYYY-MM`) are two selects listing the region's **uploaded** months (the Month picker's list). Never
+  trusted: either one not an uploaded month of the region on screen (which also covers a month outside the reach) = the
+  default; From after To = swapped; a span longer than `gwl.commercial_dashboard_max_months`
+  (`GWL_COMMERCIAL_DASHBOARD_MAX_MONTHS`, 24) is cut to that many calendar months ending at To (it starts at the first
+  uploaded month inside). **Default: the latest uploaded month alone**, so the Dashboard opens on the Overview's month.
+- A month in the range with no upload is skipped and said in one line ("1 month in this period has not been uploaded").
+- No dual-handle slider: the two selects are the control.
+
+### 14.2 What the period means (written ONCE: `DashboardService` composes, `CommercialKpiService` defines)
+
+| Figure | Over the period |
+| --- | --- |
+| Sales, Billing, Collection (= Total Payments) | The **sum** of the uploaded months of the range (`CommercialKpiService::periodKpis()`). |
+| Customers, Arrears | **Snapshots of the To month** (never added up). Arrears = balances above zero, a credit never netted. |
+| Target | Per year, the monthly value x the range's uploaded months in that year, added up (`periodTarget()`); blank if any year with months has no target (never a partial sum). Year to date is the special case January..month (build() now goes through `periodTarget()`; every existing figure is unchanged). |
+| Efficiency | Summed measured actual / the period's target: Private, Government (MDAs), the Total on All; never Others; blank without a target. Region target: `regionTarget()` per year (blank unless every district with figures in that year's months has one). |
+| Arrows | Flows and efficiency (in percentage points) against the **same number of uploaded months just before From**; customers and arrears against the last uploaded month before From. When there are not enough earlier months: "No earlier period to compare with". |
+| Partial collection | The usual notice when any month of the range is `collection_partial`. |
+
+### 14.3 The page, top to bottom
+
+Toolbar: region (readers of several regions), From, To, **District** ("All districts" or one; only for people who read a
+whole region: regional office, Head Office reading regions, super_admin; re-resolved inside `CommercialScope` with
+`districtsIn()` + the region on screen, so a sibling, another region or a non-number is a **404**), the group switch (Private
+by default) and its "What is in ...?" note. A district user has no District select and sees their own district (named in the
+page description).
+
+1. **Eight cards** (four across, two on tablets, one on phones), pale blue, icons `public/images/commercial/*.png` (decoration,
+   empty `alt`): Customers, Sales (m3), Billing (GH¢), Collection (GH¢), Arrears (GH¢), then Sales / Billing / Collection
+   efficiency with "x of y target" for the period. Others: five cards (no efficiency). A rise in arrears is shown red.
+2. **Billing and collection by month** (`x-ui.chart` line): billing as a filled line, collection as a line, each month's
+   target dashed (when the view has one; on All it is the Total target and is labelled so; the lines are all customers, as
+   the cards). The 12 calendar months ending at To from `TrendService`'s series; a month not uploaded is a gap with a note.
+3. **Billing by customer group** (doughnut): Private, Government (MDAs), Others for the period, whatever the switch; the legend
+   gives each group's billing and collection / billing (`collectionRatio()`, "-" on zero). The three add up to All.
+4. **Arrears by days since last payment** (horizontal bars): `ArrearsAgeService::districtSummary()` for the To month, owed per
+   band. The bands are its `BANDS`: **six**, the five age bands plus "Never paid". They read customer rows, so the card exists
+   only for holders of `commercial.view_customers`; for anyone else the key is absent from the payload (and the PDF).
+5. **Collection efficiency by district** (horizontal bars, a line at 100%): every district of the region for the period, the
+   picked district marked. **Only for people who read a whole region**: a district user never gets this key.
+6. **Collection ratio by month** (a real `<table>`, the 5 calendar months ending at To): rows are the districts (region
+   reader with All districts) or the routes of one district (a district user, or a region reader who picked a district;
+   keyed `district_id-code`, named "Amasaman District 4601"); an empty cell is a month not uploaded; the value is always
+   printed; bands `CommercialKpiService::RATIO_BANDS` (90 and over, 85 to under 90, 80 to under 85, under 80) with a legend.
+7. **District summary** (districts: customers and arrears at To, sales, billing, collection, collection efficiency of the
+   view, a region total; names link to the district page) or **Route summary** (one district's routes: the same, with the
+   collection ratio instead, since routes have no targets).
+8. **Where districts stand**: podium and list, collection efficiency for the period, **fed ONLY by
+   `RankingService::rankingPeers()`** (its new optional `$from` sums the period through `CommercialKpiService::peerPeriodKpis()`;
+   still ONE call of `peerDistricts()`, the same pinned `COLUMNS`, sorting, ties and group rule; the group follows the switch,
+   Total on All, none on Others).
+
+Footnotes under the page say what efficiency counts, that flows are summed and snapshots are the To month, and what the
+arrows compare with.
+
+### 14.4 Cache, PDF, audit
+
+- The payload (arrays and scalars only) is cached `gwl.commercial_cache_seconds` under `DashboardService::cacheKey()`: the
+  reach (`CommercialScope::keyFor()`), region, district, from, to, group, whether arrears ages are shown, and
+  `CommercialBooksVersion`.
+- **PDF** (`commercial.export` with `report=dashboard`, `format=pdf`, and the screen's `from`, `to`, `segment`, `district`,
+  `region`; `xlsx` is a 404; the button shows with `mayExport()`): the controller resolves the district exactly as the screen
+  (404 outside), asks `DashboardService::build()` for the SAME payload, and `CommercialExportService::dashboard()` lays it out
+  (all wording there; `exports.commercial-dashboard-pdf` only places arrays). A4 landscape, two pages: heading, cards, monthly
+  chart (with its numbers in a table under it), groups; then ages, efficiency by district, heat table, summary, ranking,
+  notes. Charts are inline SVG data URIs from `DashboardChartSvg` (draws the given numbers only); icons are data URIs; heat
+  fills come from `RATIO_BANDS['…']['pdf']`; values are printed on every bar, slice and cell. Keys absent from the payload
+  are never printed.
+- One audit row `commercial.export_dashboard_pdf` per download, written after the PDF exists: from, to, months, segment,
+  region id, district id, and row counts. Never a figure, name or amount.
+
+### 14.5 Shared chart additions (`x-ui.chart`, other charts unchanged)
+
+On a line chart a series may set `fill` (its own area) or `dashed` (a dashed reference line); `reference` (`['value' => 100,
+'label' => '100%']`) draws a line across the value axis; `center-text` replaces a doughnut's summed total with a text from
+the service.

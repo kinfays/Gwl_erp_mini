@@ -9,6 +9,7 @@ use App\Models\Permission;
 use App\Models\User;
 use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\CommercialScope;
+use App\Services\Commercial\NrwService;
 use App\Services\Leave\LeaveActingAssignmentService;
 use App\Services\Leave\LeaveLetterSettingsService;
 use App\Services\Leave\SignatureService;
@@ -1255,6 +1256,8 @@ class ErpNavigation
             ['label' => 'Debtors and arrears', 'route' => 'commercial.debtors', 'active' => ['commercial.debtors'], 'icon' => $this->icon('list'), 'icon_name' => 'wallet', 'can' => $can('commercial.view', 'commercial.view_customers')],
             ['label' => 'Customer growth', 'route' => 'commercial.growth', 'active' => ['commercial.growth'], 'icon' => $this->icon('list'), 'icon_name' => 'users', 'can' => $can('commercial.view', 'commercial.view_customers')],
             ['label' => 'Trends and insights', 'route' => 'commercial.trends', 'active' => ['commercial.trends'], 'icon' => $this->icon('list'), 'icon_name' => 'trending-up', 'can' => $can('commercial.view')],
+            // Non-revenue water: needs the Distribution module too (supplied comes from its SIV), and commercial.view_nrw.
+            ['label' => 'Non-revenue water', 'route' => 'commercial.nrw', 'active' => ['commercial.nrw'], 'icon' => $this->icon('list'), 'icon_name' => 'droplets', 'can' => fn (User $currentUser) => NrwService::enabled() && $can('commercial.view_nrw')($currentUser)],
             // Everyone reads the targets of their reach; the RCOM and super_admin edit them on the same screen.
             ['label' => 'Monthly targets', 'route' => 'commercial.targets', 'active' => ['commercial.targets'], 'icon' => $this->icon('list'), 'icon_name' => 'target', 'can' => $can('commercial.view')],
             ['type' => 'section', 'label' => 'Regional office', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser)],
@@ -1277,6 +1280,15 @@ class ErpNavigation
                 'icon' => $this->icon('list'),
                 'icon_name' => 'gauge',
                 'can' => $can('distribution.view'),
+            ],
+            [
+                // Non-revenue water, volumes only: needs the Commercial module too (billed comes from its facts).
+                'label' => 'Non-revenue water',
+                'route' => 'distribution.nrw',
+                'active' => ['distribution.nrw'],
+                'icon' => $this->icon('list'),
+                'icon_name' => 'droplets',
+                'can' => fn (User $currentUser) => NrwService::enabled() && $can('distribution.view_nrw')($currentUser),
             ],
         ];
     }

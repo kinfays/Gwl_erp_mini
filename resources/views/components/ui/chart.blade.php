@@ -15,6 +15,11 @@
     Types: line · area · bar · hbar · doughnut · scatter (data = a list of ['x' => .., 'y' => ..] points, labels = one name per point; `xLabel` names the x axis, `unit` the y axis). Series colours follow the fixed slot order unless a
     series sets `color` (a token such as 'series-3' / 'success') or per-point `colors` / `colorsKey`.
     `color-map` ties a colour to a category label (e.g. leave statuses) so it never changes with rank.
+    On a line chart a series may set `fill` (its own filled area) or `dashed` (a dashed reference line such as a monthly
+    target); `reference` (['value' => 100, 'label' => '100%']) draws one line across the value axis (any bar or line chart);
+    `center-text` replaces a doughnut's summed total with a text worked out by the service.
+    `gaps` keeps a null value as a gap in the line (instead of 0), and `notes` (one text or null per label) says why: shown
+    in the tooltip of that label and in the table (e.g. the NRW trend: a month whose status is not OK).
     Every chart has a "Table" toggle showing the same numbers as text.
     Docs: docs/11-ui-components.md#chart
 --}}
@@ -39,12 +44,16 @@
     'colorMap' => null,
     'xLabel' => null,
     'emptyText' => 'No data for this period yet.',
+    'gaps' => false,
+    'notes' => null,
+    'reference' => null,
+    'centerText' => null,
 ])
 
 @php
     $rows = is_array($sourceData) ? $sourceData : [];
     $resolvedLabels = array_values($labels ?? ($rows['labels'] ?? []));
-    $resolvedSeries = collect($series)->map(function (array $item) use ($rows) {
+    $resolvedSeries = collect($series)->map(function (array $item) use ($rows, $gaps) {
         if (isset($item['key'])) {
             $item['data'] = array_values($rows[$item['key']] ?? []);
         }
@@ -53,7 +62,7 @@
             $item['colors'] = array_values($rows[$item['colorsKey']] ?? []);
         }
 
-        $item['data'] = array_values(array_map(fn ($value) => is_array($value) ? ['x' => (float) ($value['x'] ?? 0), 'y' => (float) ($value['y'] ?? 0)] : (is_numeric($value) ? $value + 0 : 0), $item['data'] ?? []));
+        $item['data'] = array_values(array_map(fn ($value) => is_array($value) ? ['x' => (float) ($value['x'] ?? 0), 'y' => (float) ($value['y'] ?? 0)] : (is_numeric($value) ? $value + 0 : ($gaps && $value === null ? null : 0)), $item['data'] ?? []));
 
         return $item;
     })->values()->all();
@@ -69,11 +78,14 @@
         'legend' => $legend,
         'center' => (bool) $center,
         'centerCaption' => $centerCaption,
+        'centerText' => $centerText,
+        'reference' => is_array($reference) ? ['value' => $reference['value'] ?? null, 'label' => $reference['label'] ?? null] : null,
         'event' => $event,
         'source' => $source,
         'watch' => $watch,
         'colorMap' => $colorMap,
         'xLabel' => $xLabel,
+        'notes' => is_array($notes) ? array_values(array_map(fn ($note) => $note === null || $note === '' ? null : (string) $note, $notes)) : null,
     ];
 @endphp
 
@@ -114,6 +126,9 @@
                             <template x-for="(item, index) in series" :key="index">
                                 <th scope="col" class="num" x-text="item.label || '{{ __('Value') }}'"></th>
                             </template>
+                            @if (is_array($notes))
+                                <th scope="col">{{ __('Note') }}</th>
+                            @endif
                         </tr>
                     </thead>
                     <tbody>
@@ -123,6 +138,9 @@
                                 <template x-for="(value, valueIndex) in row.values" :key="valueIndex">
                                     <td class="num" x-text="value"></td>
                                 </template>
+                                @if (is_array($notes))
+                                    <td x-text="row.note || ''"></td>
+                                @endif
                             </tr>
                         </template>
                     </tbody>

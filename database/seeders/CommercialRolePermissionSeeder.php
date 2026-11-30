@@ -13,15 +13,16 @@ use Illuminate\Database\Seeder;
  *  - super_admin and regional_commercial_manager: every commercial.* permission and the module;
  *  - commercial_officer: view, view_customers, upload, export (what they may do depends on where they are based: CommercialScope);
  *  - district_manager: view and view_customers, read-only, their own district.
+ *  - commercial.view_nrw (migration 2026_11_29_000002_seed_nrw_permissions): all four roles, read-only.
  * Nobody else holds any.
  */
 class CommercialRolePermissionSeeder extends Seeder
 {
     public const GRANTS = [
-        'super_admin' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export'],
-        'regional_commercial_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export'],
-        'commercial_officer' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.export'],
-        'district_manager' => ['commercial.view', 'commercial.view_customers'],
+        'super_admin' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export', 'commercial.view_nrw'],
+        'regional_commercial_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export', 'commercial.view_nrw'],
+        'commercial_officer' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.export', 'commercial.view_nrw'],
+        'district_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
     ];
 
     public function run(): void

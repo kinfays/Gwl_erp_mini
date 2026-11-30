@@ -38,20 +38,28 @@ class RankingService
     ) {}
 
     /**
-     * @return array{month: string, group: string, region_name: string|null, kpis: array<string, array{rows: list<array{name: string, actual: string|int|null, target: string|int|null, efficiency: float|null, rank: int|null, is_you: bool}>, sentence: string|null, unranked: int}>}
+     * One month, or with `$from` (a 'Y-m' before `$month`) the period of uploaded months from..month (the Dashboard): the
+     * same rows, the same pinned COLUMNS, the same sorting, ties and group rule; only the figures are summed over the period
+     * (CommercialKpiService::peerPeriodKpis()). peerDistricts() is still asked once, here.
+     *
+     * @return array{month: string, from: string|null, group: string, region_name: string|null, kpis: array<string, array{rows: list<array{name: string, actual: string|int|null, target: string|int|null, efficiency: float|null, rank: int|null, is_you: bool}>, sentence: string|null, unranked: int}>}
      */
-    public function rankingPeers(User $user, string $month, int|string|null $region = null, ?string $group = null): array
+    public function rankingPeers(User $user, string $month, int|string|null $region = null, ?string $group = null, ?string $from = null): array
     {
         $group = self::group($group);
+        $from = Period::fromKey($from) && $from < $month ? $from : null;
         $peers = $this->scope->peerDistricts($user, $region)->orderBy('district_name')->get(['districts.id', 'districts.district_name', 'districts.region_id']);
         $regionId = (int) ($peers->first()?->region_id ?? 0);
         $own = $this->scope->ownDistrictId($user);
 
         if ($peers->isEmpty()) {
-            return ['month' => $month, 'group' => $group, 'region_name' => null, 'kpis' => []];
+            return ['month' => $month, 'from' => $from, 'group' => $group, 'region_name' => null, 'kpis' => []];
         }
 
-        $payload = $this->kpi->peerKpis($regionId, $peers->pluck('district_name', 'id')->all(), $month, $group);
+        $names = $peers->pluck('district_name', 'id')->all();
+        $payload = $from === null
+            ? $this->kpi->peerKpis($regionId, $names, $month, $group)
+            : $this->kpi->peerPeriodKpis($regionId, $names, $this->kpi->liveMonthsBetween($regionId, $from, $month), $group);
         $kpis = [];
 
         foreach (CommercialKpiService::KPIS as $key => $label) {
@@ -109,7 +117,7 @@ class RankingService
             ];
         }
 
-        return ['month' => $month, 'group' => $group, 'region_name' => Region::query()->whereKey($regionId)->value('region_name'), 'kpis' => $kpis];
+        return ['month' => $month, 'from' => $from, 'group' => $group, 'region_name' => Region::query()->whereKey($regionId)->value('region_name'), 'kpis' => $kpis];
     }
 
     public function ordinal(int $n): string

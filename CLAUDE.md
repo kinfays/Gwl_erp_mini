@@ -90,6 +90,7 @@ A **Distribution** module (behind `GWL_DISTRIBUTION_MODULE_ENABLED`, default off
 - **`volume_supplied` is computed ONLY by `SivService::supplied()`** (bcmath `bcsub`, scale 3; never floats, no SQL twin, never in Blade, exports or counts; not mass-assignable). Volumes are `decimal(15,3)` strings; typed input is parsed and stored values are shown only by `Services/Distribution/Volume`. A district or month with no reading is "Not yet recorded" and totals of nothing are `null`, never 0. `ext-bcmath` is required in `composer.json`.
 - **Every reading write goes through `SivService`** (permission, scope 404, then `lockForUpdate` re-read of the district and reading inside the scope, authorise on that copy, the rule, one `AuditLog::record` of the reading id, `district_id`, period and field names only, never a volume or reason). The chain is per district: Initial = that district's previous Final (typed only on its first reading), Final >= Initial, a new month is exactly the month after the district's latest live one and not after the current month, only the district's latest month may be edited or voided (void needs a reason and frees the month through `live_period` = NULL; unique `(district_id, live_period)` since MySQL has no partial index). Edits carry `lock_version` (`SivConflictException`). Nothing is deleted. The month view's states and totals come only from `SivService::monthTable()`.
 - The `date` cast stores `Y-m-d 00:00:00` on SQLite: compare `period_month` with `whereDate()`. Exports (`distribution.export` AND `distribution.view`) are the month view of one region or the year of one district, through the shared `TitledReportExport`. `DistributionDemoSeeder` is local/testing only and not in `DatabaseSeeder`. `ModuleAccessSeeder` lists the module for `district_manager` (it resets every module of the roles it lists) and keeps HR roles out.
+- **NRW (non-revenue water) is worked out ONLY in `Services/Commercial/NrwService`** (see the Commercial box). Distribution's side: **supplied reaches anything outside `Services/Distribution` ONLY through `Services/Distribution/SupplyReader`** (read-only; the STORED `volume_supplied`, never Final - Initial again; `forViewer()` = `DistributionScope::districts()`, `forDistricts()` = `sivDistricts()` for a caller already scoped by its own module; statuses `entered` / `not_entered`; `previous_final` for the chain check). Nothing outside Distribution queries `dist_siv_readings`. `SivService` bumps `DistributionBooksVersion` (per region) after every record, edit and void; the NRW cache key carries it. The Distribution NRW view (`distribution.nrw`, `distribution.view_nrw`) is **volumes only**: `NrwService` removes money, the estimated share, customers, balances and collection from its payload (keys gone, not blanked), and its export goes through the same `CommercialExportService::nrw()` layout. It exists only while BOTH the Distribution and the Commercial flags are on.
 
 A **Commercial** module (behind `GWL_COMMERCIAL_MODULE_ENABLED`, default off; roles `regional_commercial_manager` (RCOM) and `commercial_officer`, plus
 read-only `district_manager`; design and as-built notes: `docs/23-module-commercial.md`) is a monthly KPI analysis (Sales = `Consume` m3, Billing =
@@ -136,7 +137,7 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
   `CommercialScope::customers()` AND need `commercial.view_customers`. Upload needs `commercial.upload` AND the regional-office test
   (`writesForRegion()`). The Livewire `ScopesCommercialByActor` trait (another separate scoping trait) only wraps it.
 - **Rankings are the ONE deliberate exception to district scoping**: `CommercialScope::peerDistricts()` (the viewer's own region) is used ONLY by
-  `RankingService::rankingPeers()`, which returns ONLY name, actual, target, efficiency, rank (and `is_you`) of the three KPIs, ONE group (Private
+  `RankingService::rankingPeers()` (and its NRW twin `NrwService::rankingPeers()`, below), which returns ONLY name, actual, target, efficiency, rank (and `is_you`) of the three KPIs, ONE group (Private
   default, Government, or Total = Private + Government; `?group=`), one month:
   never routes, balances, categories or customers. A test pins the columns.
 - **A route is ALWAYS district + 4-digit code** (`AMASAMAN 4601`): the same code is reused by different districts and is never added across them (only a repeat within the SAME district is one route). Every table, query, screen and
@@ -159,6 +160,31 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
   (daily while the flag is on, needs the scheduler) removes customer rows older than `gwl.commercial_customer_months_keep` (36) months, stale
   unpublished uploads and staged files; facts are kept for ever. Exports go through the shared `TitledReportExport` / `exports.report-pdf`
   (`commercial.export`; customer lists also `view_customers`).
+- **Dashboard tab** (Overview `?tab=dashboard`; docs/23 section 14): a report PERIOD of uploaded months (`from`..`to`, validated
+  by `DashboardService::period()`: uploaded months of the region only, else the latest month alone; swapped; capped at
+  `gwl.commercial_dashboard_max_months`). **Only `DashboardService` composes the period** (every number from
+  `CommercialKpiService` / `FactReader` / `TrendService` / `ArrearsAgeService` / `RankingService`; nothing in Blade, Livewire,
+  JS or the PDF): Sales, Billing, Collection are SUMMED over the uploaded months; **Customers and Arrears are the To month's**
+  (never summed); target = monthly value x the uploaded months, per year (`CommercialKpiService::periodTarget()`, blank if any
+  year lacks one; year to date is its special case); the per-district period figures are `periodKpis()`. The dashboard's
+  ranking is fed ONLY by `RankingService::rankingPeers()` (optional `$from`, same pinned columns, still the one
+  `peerDistricts()` call); **a district user sees no peer data besides that ranking** (no efficiency-by-district key) and the
+  arrears-age card exists only with `commercial.view_customers`. Each tab runs only its own queries. The PDF
+  (`commercial.export` `report=dashboard`, pdf only) is drawn from the SAME payload (`CommercialExportService::dashboard()` holds
+  the wording, `DashboardChartSvg` draws SVG, heat colours from `CommercialKpiService::RATIO_BANDS`), one audit row of ids,
+  period and counts.
+- **NRW (non-revenue water, indicative; docs/23 section 13) is worked out ONLY in `Services/Commercial/NrwService`** (the NRW
+  screen, chart, ranking, Overview lines, both exports and the Distribution view all call it; no SQL twin, nothing in Blade or
+  Livewire). Supplied comes ONLY through `Services/Distribution/SupplyReader` (the SIV `volume_supplied` Distribution stored;
+  Commercial never queries SIV tables nor recomputes Final - Initial); billed is the facts' Sales of the **All segment (Private +
+  MDAs + Others), never Private only**; the two sides are **joined by `district_id`, never by name**; one status per
+  district-month in the order `no_supply`, `no_billing`, `supply_not_positive`, `reading_gap` (`GAP_TOLERANCE`, the one
+  tolerance), `ok`; only `ok` is ranked and in a region total; a negative NRW is kept and flagged, never clipped; **no NRW
+  target**. Money (`billed_rate`, `value_lost`, pesewas) needs `commercial.view` on top of `commercial.view_nrw`, and is never in
+  the Distribution payload. The NRW ranking (`NrwService::rankingPeers()`, `RANK_COLUMNS` = name, NRW %, rank, is_you) is the
+  only other caller of `CommercialScope::peerDistricts()` (asked with `commercial.view_nrw`). The cache key carries the reach,
+  `CommercialBooksVersion` AND `DistributionBooksVersion`. Routes, sidebar, Overview lines and exports exist only while BOTH the
+  Commercial and the Distribution flags are on (`NrwService::enabled()`).
 
 `docs/` is split by module and may drift; the Assets and Transport modules
 in particular were added after `APP_DOCUMENTATION.md` was last updated, so

@@ -16,9 +16,10 @@ class DistributionPermissionsTest extends DistributionTestCase
         $holds = fn (string $role) => Role::query()->where('name', $role)->firstOrFail()->permissions()->where('module', 'distribution')->orderBy('name')->pluck('name')->all();
         $module = fn (string $role) => (bool) ModuleAccess::query()->where('role_id', Role::query()->where('name', $role)->value('id'))->where('module', 'distribution')->value('can_access');
 
-        $this->assertSame(['distribution.export', 'distribution.record_siv', 'distribution.view'], Permission::query()->where('module', 'distribution')->orderBy('name')->pluck('name')->all());
-        $this->assertSame(['distribution.export', 'distribution.record_siv', 'distribution.view'], $holds('distribution_officer'));
-        $this->assertSame(['distribution.view'], $holds('district_manager'));
+        // distribution.view_nrw: migration 2026_11_29_000002_seed_nrw_permissions (NRW, volumes only, read-only).
+        $this->assertSame(['distribution.export', 'distribution.record_siv', 'distribution.view', 'distribution.view_nrw'], Permission::query()->where('module', 'distribution')->orderBy('name')->pluck('name')->all());
+        $this->assertSame(['distribution.export', 'distribution.record_siv', 'distribution.view', 'distribution.view_nrw'], $holds('distribution_officer'));
+        $this->assertSame(['distribution.view', 'distribution.view_nrw'], $holds('district_manager'));
         $this->assertTrue($module('distribution_officer'));
         $this->assertTrue($module('district_manager'));
         $this->assertFalse(Permission::query()->where('name', 'distribution.manage_supply_points')->exists());
@@ -80,8 +81,9 @@ class DistributionPermissionsTest extends DistributionTestCase
         $navigation = app(ErpNavigation::class);
         $labels = fn ($user) => collect($navigation->build($user, 'distribution')['sidebar'])->pluck('label')->all();
 
-        $this->assertSame(['Supply input volumes'], $labels($this->officer()));
-        $this->assertSame(['Supply input volumes'], $labels($this->districtManager('DM001', $this->amasaman)));
+        // "Non-revenue water" (distribution.view_nrw) is there because the Commercial module is on in the tests too.
+        $this->assertSame(['Supply input volumes', 'Non-revenue water'], $labels($this->officer()));
+        $this->assertSame(['Supply input volumes', 'Non-revenue water'], $labels($this->districtManager('DM001', $this->amasaman)));
 
         $this->actingAs($this->districtManager('DM001', $this->amasaman));
         $this->assertContains('distribution', collect(dashboardModules())->pluck('slug')->all());

@@ -10,6 +10,8 @@ use App\Models\District;
 use App\Models\Permission;
 use App\Models\Region;
 use App\Models\User;
+use App\Services\Commercial\CommercialExportService;
+use App\Services\Commercial\NrwService;
 use App\Services\Distribution\DistributionScope;
 use App\Services\Distribution\SivExportService;
 use App\Services\Distribution\SivService;
@@ -77,6 +79,39 @@ class DistributionExportController extends Controller
         $filename = 'supply-input-volumes-'.(Str::slug($found->district_name) ?: 'district-'.$found->id).'-'.$year.'.xlsx';
 
         return Excel::download(new TitledReportExport($report, now()), $filename);
+    }
+
+    /**
+     * Non-revenue water, volumes only (NrwService, Distribution reach): distribution.export AND distribution.view_nrw, both
+     * modules on. The payload carries no money and no estimated share (NrwService removes them), so neither can be printed.
+     * Capped by gwl.nrw_export_max_rows; one audit row of counts.
+     */
+    public function nrw(Request $request, DistributionScope $scope, NrwService $nrw, CommercialExportService $exports)
+    {
+        abort_unless(NrwService::enabled(), 404);
+        $this->enforceModule($request, Permission::MODULE_DISTRIBUTION);
+        $user = $request->user();
+        abort_unless($scope->can($user, 'distribution.export') && $scope->can($user, 'distribution.view_nrw'), 403, 'You do not have permission to export the NRW figures.');
+
+        $report = $nrw->report($user, NrwService::REACH_DISTRIBUTION, $request->query('region'), (string) $request->query('month'));
+        abort_unless($report['month'], 404);
+        $result = $exports->nrw($report);
+        $cap = (int) config('gwl.nrw_export_max_rows', 2000);
+
+        if ($result['row_count'] > $cap) {
+            return redirect()->back(fallback: route('distribution.nrw'))->with('error', 'This download has '.number_format($result['row_count']).' rows, over the limit of '.number_format($cap).'.');
+        }
+
+        AuditLog::record('distribution.export_nrw', Permission::MODULE_DISTRIBUTION, Region::class, (int) $report['region_id'], null, null, [
+            'period' => $report['month'],
+            'districts' => count($report['rows']),
+            'ok_districts' => $report['total']['ok_count'] ?? 0,
+            'rows' => $result['row_count'],
+        ]);
+
+        $filename = 'nrw-volumes-'.(Str::slug((string) $report['region_name']) ?: 'region').'-'.$report['month'].'.xlsx';
+
+        return Excel::download(new TitledReportExport($result, now()), $filename);
     }
 
     protected function authorizeExport(Request $request, DistributionScope $scope): User

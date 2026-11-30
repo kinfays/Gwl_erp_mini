@@ -165,6 +165,7 @@ class PermissionSeeder extends Seeder
                 'distribution.view',
                 'distribution.record_siv',
                 'distribution.export',
+                'distribution.view_nrw',
             ],
             'commercial' => [
                 'commercial.view',
@@ -172,6 +173,7 @@ class PermissionSeeder extends Seeder
                 'commercial.upload',
                 'commercial.manage_targets',
                 'commercial.export',
+                'commercial.view_nrw',
             ],
         ];
 
@@ -181,6 +183,7 @@ class PermissionSeeder extends Seeder
                     'staff.view_reports' => 'View Staff Reports',
                     'distribution.record_siv' => 'Record Supply Input Volumes',
                     'commercial.upload' => 'Upload Billing Report',
+                    'commercial.view_nrw', 'distribution.view_nrw' => 'View NRW',
                     default => Str::of($slug)
                         ->after('.')
                         ->replace('_', ' ')

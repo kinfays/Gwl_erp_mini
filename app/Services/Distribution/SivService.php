@@ -30,7 +30,8 @@ use Illuminate\Validation\ValidationException;
  *  - Every write: permission, then in one transaction the district and the reading are re-read lockForUpdate inside the
  *    actor's DistributionScope reach and authorised on that copy, then the rule, then one AuditLog row (ids, district id, the
  *    period and field names only: never a volume or a reason). Edits carry the lock_version they opened (SivConflictException).
- *    region_id on the reading is copied from the district.
+ *    region_id on the reading is copied from the district. After the commit DistributionBooksVersion of the region is bumped,
+ *    so NRW (read through SupplyReader) sees the change.
  */
 class SivService
 {
@@ -247,7 +248,7 @@ class SivService
         $final = $this->volume($data['final_volume'] ?? null, 'final_volume', 'final');
 
         try {
-            return DB::transaction(function () use ($actor, $districtId, $data, $month, $final): DistSivReading {
+            return $this->bumped(DB::transaction(function () use ($actor, $districtId, $data, $month, $final): DistSivReading {
                 $district = $this->lockDistrict($actor, $districtId);
 
                 if ($this->isFuture($month)) {
@@ -298,7 +299,7 @@ class SivService
                 ]);
 
                 return $reading;
-            });
+            }));
         } catch (UniqueConstraintViolationException) {
             // Two people saving the same district and month at once: the database kept the first.
             throw ValidationException::withMessages(['period_month' => $month->format('F Y').' is already recorded for this district.']);
@@ -318,7 +319,7 @@ class SivService
 
         $final = $this->volume($data['final_volume'] ?? null, 'final_volume', 'final');
 
-        return DB::transaction(function () use ($actor, $readingId, $data, $final, $openedVersion): DistSivReading {
+        return $this->bumped(DB::transaction(function () use ($actor, $readingId, $data, $final, $openedVersion): DistSivReading {
             [$district, $reading] = $this->lockLatestReading($actor, $readingId);
 
             if ((int) $reading->lock_version !== $openedVersion) {
@@ -355,7 +356,7 @@ class SivService
             ]);
 
             return $reading;
-        });
+        }));
     }
 
     /** Voids the district's latest month. The row stays (marked voided, with the reason) and the month is free again. */
@@ -374,7 +375,7 @@ class SivService
             throw ValidationException::withMessages(['reason' => 'Keep the reason to 500 characters or fewer.']);
         }
 
-        return DB::transaction(function () use ($actor, $readingId, $reason, $openedVersion): DistSivReading {
+        return $this->bumped(DB::transaction(function () use ($actor, $readingId, $reason, $openedVersion): DistSivReading {
             [$district, $reading] = $this->lockLatestReading($actor, $readingId);
 
             if ($openedVersion !== null && (int) $reading->lock_version !== $openedVersion) {
@@ -396,10 +397,18 @@ class SivService
             ]);
 
             return $reading;
-        });
+        }));
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /** After the commit: the region's SIV books changed, so anything cached from SIV (NRW) is read again. */
+    protected function bumped(DistSivReading $reading): DistSivReading
+    {
+        DistributionBooksVersion::touch((int) $reading->region_id);
+
+        return $reading;
+    }
 
     protected function guard(User $actor): void
     {

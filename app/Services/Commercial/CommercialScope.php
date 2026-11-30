@@ -257,17 +257,20 @@ class CommercialScope
 
     /**
      * THE ONE EXCEPTION to district scoping (docs/23-module-commercial.md section 3): the commercial districts of the viewer's
-     * own region, so a district user can see where they stand among their peers. Only RankingService::rankingPeers() may call
-     * it, and it returns only name, actual, target, efficiency and rank of the three KPIs (one group, one month): never routes,
+     * own region, so a district user can see where they stand among their peers. Only RankingService::rankingPeers() (and the
+     * NRW twin below) may call it, and it returns only name, actual, target, efficiency and rank of the three KPIs (one group, one month): never routes,
      * balances, categories, customers or anything else. Readers of many regions get the region they picked.
+     *
+     * The NRW ranking (NrwService::rankingPeers(), the only other caller) asks with `commercial.view_nrw` and returns ONLY
+     * name, NRW % and rank (plus is_you).
      *
      * @return Builder<District>
      */
-    public function peerDistricts(User $user, int|string|null $regionId = null): Builder
+    public function peerDistricts(User $user, int|string|null $regionId = null, string $permission = 'commercial.view'): Builder
     {
         $region = $this->regionFor($user, $regionId);
 
-        return $region && $this->can($user, 'commercial.view')
+        return $region && $this->can($user, $permission)
             ? $this->commercialDistricts()->where('districts.region_id', $region)
             : $this->commercialDistricts()->whereRaw('1 = 0');
     }

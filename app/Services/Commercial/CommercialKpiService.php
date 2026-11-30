@@ -255,6 +255,20 @@ class CommercialKpiService
     }
 
     /**
+     * peerKpis() over a period of uploaded months (periodKpis()), for RankingService::rankingPeers() with a `from` (the
+     * Dashboard's "Where districts stand"). Fed ONLY to it, which keeps the same pinned columns.
+     *
+     * @param  array<int, string>  $districtNames  district id => name (CommercialScope::peerDistricts())
+     * @param  list<string>  $months  live month keys of the period
+     */
+    public function peerPeriodKpis(int $regionId, array $districtNames, array $months, string $segment = Vocabulary::PRIVATE): array
+    {
+        $segment = in_array($segment, [Vocabulary::PRIVATE, Vocabulary::MDA, Vocabulary::ALL], true) ? $segment : Vocabulary::PRIVATE;
+
+        return $this->cachedRegion('peers-period', $regionId, [implode(',', $months), $segment, implode(',', array_keys($districtNames))], fn () => $this->periodKpis($regionId, $districtNames, $months, $segment));
+    }
+
+    /**
      * The Districts page: for each KPI, every district of the viewer's reach in the region with Private | Government | Total
      * (actual, monthly target, efficiency), plus the region total. Total is always Private + Government (Others excluded).
      *
@@ -345,6 +359,272 @@ class CommercialKpiService
             'year' => $payload['year'],
             'ytd_months' => $payload['ytd_months'],
             'kpis' => $payload['total']['kpis'],
+        ];
+    }
+
+    // ------------------------------------------------------------------ a period of uploaded months (from..to)
+
+    /**
+     * The live (uploaded) months of a region from `$from` to `$to` (both 'Y-m', inclusive), oldest first. A month in between
+     * that was never uploaded is not in the list (it never counts against anyone, as for year to date).
+     *
+     * @return list<string>
+     */
+    public function liveMonthsBetween(int $regionId, string $from, string $to): array
+    {
+        $keys = array_filter(array_keys($this->facts->liveMonths($regionId)), fn (string $key) => $key >= $from && $key <= $to);
+        sort($keys, SORT_STRING);
+
+        return array_values($keys);
+    }
+
+    /**
+     * The KPIs of a set of districts (already inside the viewer's reach) over a period of uploaded months: the flows (sales,
+     * billing, collection) are the SUM of the months, the target is the monthly value x the number of those months in each
+     * year (periodTarget(): year to date is the special case January..month), and efficiency is the summed measured actual /
+     * that target. `$previous` is the comparison period (the same number of uploaded months just before; [] = none): its
+     * actuals and efficiency give the change (percent) and the efficiency change (percentage points).
+     *
+     * The Dashboard (DashboardService, the only composer of the page) and the period ranking (RankingService::rankingPeers()
+     * with a `from`) both read it; the rows carry the same KPI keys as build() (actual, measured, target, efficiency, ...).
+     *
+     * @param  array<int, string>  $districtNames  district id => name
+     * @param  list<string>  $months  live month keys of the period
+     * @param  list<string>  $previous  live month keys of the comparison period
+     */
+    public function periodKpis(int $regionId, array $districtNames, array $months, string $segment, array $previous = []): array
+    {
+        $segment = Vocabulary::segment($segment);
+        $uploads = $this->facts->liveMonths($regionId);
+        $months = array_values(array_filter($months, fn ($key) => isset($uploads[$key])));
+        $previous = array_values(array_filter($previous, fn ($key) => isset($uploads[$key])));
+        $hasTargets = Vocabulary::hasTargets($segment);
+        $measuredSegment = self::measuredSegment($segment);
+        $ids = array_map('intval', array_keys($districtNames));
+        $byYear = self::monthsByYear($months);
+        $previousByYear = self::monthsByYear($previous);
+        $years = array_values(array_unique(array_merge(array_keys($byYear), array_keys($previousByYear))));
+        $stored = [];
+
+        foreach ($hasTargets ? $years : [] as $year) {
+            $stored[$year] = $this->targets->forYear($ids, $year);
+        }
+
+        $idsOf = fn (array $keys) => array_map(fn ($key) => $uploads[$key], $keys);
+        $bySegment = $this->facts->districtFiguresBySegment(array_values(array_unique(array_merge($idsOf($months), $idsOf($previous)))), $ids);
+
+        // [district][year] => figures split by group, for the period and for the comparison period.
+        $sumOf = function (array $keys) use ($ids, $uploads, $bySegment) {
+            $out = array_fill_keys($ids, []);
+
+            foreach ($keys as $key) {
+                $year = (int) substr($key, 0, 4);
+
+                foreach ($ids as $id) {
+                    foreach ($bySegment[$uploads[$key]][$id] ?? [] as $group => $figures) {
+                        $out[$id][$year][$group] = FactReader::add($out[$id][$year][$group] ?? FactReader::empty(), $figures);
+                    }
+                }
+            }
+
+            return $out;
+        };
+        $now = $sumOf($months);
+        $before = $sumOf($previous);
+
+        // One district's (or the total's) figures of a view, over every year of a period (null when it has none).
+        $over = function (array $perYear, string $which) {
+            $found = array_values(array_filter(array_map(fn ($groups) => self::pick($groups, $which), $perYear)));
+
+            return $found === [] ? null : array_reduce($found, fn ($carry, $figures) => FactReader::add($carry, $figures), FactReader::empty());
+        };
+
+        $rows = [];
+
+        foreach ($districtNames as $districtId => $name) {
+            $id = (int) $districtId;
+            $targets = [];
+            $previousTargets = [];
+            $missing = [];
+
+            foreach (array_keys(self::KPIS) as $kpi) {
+                $monthly = [];
+                $missing[$kpi] = [];
+
+                foreach ($years as $year) {
+                    $monthly[$year] = $hasTargets ? $this->segmentTarget($stored[$year][$id], $segment, $kpi) : null;
+
+                    if ($hasTargets && $segment === Vocabulary::ALL && isset($byYear[$year])) {
+                        $missing[$kpi] = array_values(array_unique(array_merge($missing[$kpi], $this->missingTargets($stored[$year][$id], $kpi))));
+                    }
+                }
+
+                $targets[$kpi] = $hasTargets ? $this->periodTarget($kpi, $monthly, $byYear) : null;
+                $previousTargets[$kpi] = $hasTargets ? $this->periodTarget($kpi, $monthly, $previousByYear) : null;
+            }
+
+            $rows[] = $this->periodRow($id, $name, [
+                'shown' => $over($now[$id], $segment),
+                'measured' => $hasTargets ? $over($now[$id], $measuredSegment) : null,
+                'others' => $segment === Vocabulary::ALL ? $over($now[$id], Vocabulary::OTHERS) : null,
+                'previous' => $previous === [] ? null : $over($before[$id], $segment),
+                'previous_measured' => $hasTargets && $previous !== [] ? $over($before[$id], $measuredSegment) : null,
+                'by_year' => $now[$id],
+                'previous_by_year' => $before[$id],
+            ], $targets, $previousTargets, $missing, $previous !== []);
+        }
+
+        // The total: the sum of the districts; its target is the region's (regionTarget(), per year: blank unless every
+        // district with figures in the period's months of that year has one), x the months of that year.
+        $sumRows = function (string $key) use ($rows) {
+            $set = array_values(array_filter(array_column(array_column($rows, 'parts'), $key)));
+
+            return $set === [] ? null : array_reduce($set, fn ($carry, $figures) => FactReader::add($carry, $figures), FactReader::empty());
+        };
+        $regionTargets = [];
+        $regionPrevious = [];
+
+        foreach (array_keys(self::KPIS) as $kpi) {
+            $monthly = [];
+            $monthlyPrevious = [];
+
+            foreach ($years as $year) {
+                $counting = fn (string $key) => array_values(array_map(fn ($row) => $row['district_id'], array_filter($rows, fn ($row) => self::pick($row['parts'][$key][$year] ?? [], $measuredSegment) !== null)));
+                $inPeriod = $counting('by_year');
+                $inPrevious = $counting('previous_by_year');
+                $monthly[$year] = $hasTargets ? $this->regionTarget($kpi, $segment, $stored[$year], $inPeriod !== [] ? $inPeriod : $ids) : null;
+                $monthlyPrevious[$year] = $hasTargets ? $this->regionTarget($kpi, $segment, $stored[$year], $inPrevious !== [] ? $inPrevious : $ids) : null;
+            }
+
+            $regionTargets[$kpi] = $hasTargets ? $this->periodTarget($kpi, $monthly, $byYear) : null;
+            $regionPrevious[$kpi] = $hasTargets ? $this->periodTarget($kpi, $monthlyPrevious, $previousByYear) : null;
+        }
+
+        $total = $this->periodRow(0, count($districtNames) === 1 ? (string) reset($districtNames) : 'Total', [
+            'shown' => $sumRows('shown'),
+            'measured' => $hasTargets ? $sumRows('measured') : null,
+            'others' => $segment === Vocabulary::ALL ? $sumRows('others') : null,
+            'previous' => $previous === [] ? null : $sumRows('previous'),
+            'previous_measured' => $hasTargets && $previous !== [] ? $sumRows('previous_measured') : null,
+        ], $regionTargets, $regionPrevious, array_fill_keys(array_keys(self::KPIS), []), $previous !== []);
+
+        foreach ($rows as &$row) {
+            unset($row['parts']);
+        }
+        unset($row, $total['parts']);
+
+        return [
+            'region_id' => $regionId,
+            'segment' => $segment,
+            'months' => $months,
+            'previous_months' => $previous,
+            'has_targets' => $hasTargets,
+            'years' => array_keys($byYear),
+            'targets_set' => $hasTargets && collect($stored)->only(array_keys($byYear))->contains(fn ($districts) => collect($districts)->contains(fn ($groups) => collect($segment === Vocabulary::ALL ? TargetService::SEGMENTS : [$segment])
+                ->contains(fn ($group) => collect($groups[$group] ?? [])->contains(fn ($value) => $value !== null)))),
+            'efficiency_label' => $segment === Vocabulary::ALL ? Vocabulary::TOTAL_EFFICIENCY_LABEL : null,
+            'collection_partial' => $this->facts->partialUploads(array_map(fn ($key) => $uploads[$key], $months)) !== [],
+            'districts' => $rows,
+            'total' => $total,
+        ];
+    }
+
+    /**
+     * The monthly target of a view for each KPI and year: one district's own value (segmentTarget()), or for several
+     * districts the region's (regionTarget(), counting the districts with figures that year). For the Dashboard's monthly
+     * chart, whose dashed target line may cross into another year.
+     *
+     * @param  list<int>  $districtIds  already inside the viewer's reach
+     * @param  list<int>  $years
+     * @return array<int, array<string, string|int|null>> [year][kpi]
+     */
+    public function monthlyTargetsByYear(int $regionId, array $districtIds, array $years, string $segment): array
+    {
+        $segment = Vocabulary::segment($segment);
+        $out = [];
+
+        foreach ($years as $year) {
+            $out[$year] = array_fill_keys(array_keys(self::KPIS), null);
+
+            if (! Vocabulary::hasTargets($segment) || $districtIds === []) {
+                continue;
+            }
+
+            $stored = $this->targets->forYear($districtIds, $year);
+            $uploadIds = array_values(array_filter($this->facts->liveMonths($regionId), fn (int $id, string $key) => str_starts_with($key, $year.'-'), ARRAY_FILTER_USE_BOTH));
+            $withFigures = [];
+
+            foreach ($this->facts->districtFiguresBySegment($uploadIds, $districtIds) as $districts) {
+                foreach ($districts as $id => $groups) {
+                    if (self::pick($groups, self::measuredSegment($segment)) !== null) {
+                        $withFigures[(int) $id] = true;
+                    }
+                }
+            }
+
+            foreach (array_keys(self::KPIS) as $kpi) {
+                $out[$year][$kpi] = count($districtIds) === 1
+                    ? $this->segmentTarget($stored[$districtIds[0]], $segment, $kpi)
+                    : $this->regionTarget($kpi, $segment, $stored, $withFigures !== [] ? array_keys($withFigures) : $districtIds);
+            }
+        }
+
+        return $out;
+    }
+
+    /** @param list<string> $months 'Y-m' keys -> [year => how many] */
+    public static function monthsByYear(array $months): array
+    {
+        $out = [];
+
+        foreach ($months as $key) {
+            $year = (int) substr($key, 0, 4);
+            $out[$year] = ($out[$year] ?? 0) + 1;
+        }
+
+        return $out;
+    }
+
+    /**
+     * One district (or total) row of a period: actual (sum of the months), measured actual, the period's target, efficiency,
+     * the comparison period's actual and efficiency, and the changes.
+     */
+    protected function periodRow(int $districtId, string $name, array $parts, array $targets, array $previousTargets, array $missing, bool $compares): array
+    {
+        $figures = $parts['shown'];
+        $previous = $parts['previous'];
+        $kpis = [];
+
+        foreach (array_keys(self::KPIS) as $kpi) {
+            $actual = $figures[$kpi] ?? null;
+            $measured = $parts['measured'] !== null ? ($parts['measured'][$kpi] ?? null) : null;
+            $efficiency = $this->efficiency($measured, $targets[$kpi]);
+            $previousMeasured = $parts['previous_measured'] !== null ? ($parts['previous_measured'][$kpi] ?? null) : null;
+            $previousEfficiency = $compares ? $this->efficiency($previousMeasured, $previousTargets[$kpi]) : null;
+
+            $kpis[$kpi] = [
+                'actual' => $actual,
+                'measured' => $measured,
+                'others_excluded' => $parts['others'] !== null ? ($parts['others'][$kpi] ?? null) : null,
+                'target' => $targets[$kpi],
+                'target_missing' => $missing[$kpi] ?? [],
+                'efficiency' => $efficiency,
+                'tone' => $this->tone($efficiency),
+                'previous' => $compares ? ($previous[$kpi] ?? null) : null,
+                'change' => $compares ? $this->change($actual, $previous[$kpi] ?? null) : null,
+                'previous_efficiency' => $previousEfficiency,
+                'change_points' => $this->points($efficiency, $previousEfficiency),
+            ];
+        }
+
+        return [
+            'district_id' => $districtId,
+            'name' => $name,
+            'has_figures' => $figures !== null,
+            'figures' => $figures,
+            'kpis' => $kpis,
+            'collection_ratio' => $figures ? $this->collectionRatio($figures['collection'], $figures['billing']) : null,
+            'parts' => $parts,
         ];
     }
 
@@ -500,7 +780,9 @@ class CommercialKpiService
                 'change' => $this->change($actual, $previous[$kpi] ?? null),
                 'ytd_actual' => $parts['ytd'][$kpi] ?? null,
                 'ytd_measured' => $ytdMeasured,
-                'ytd_target' => $this->targetFor($kpi, $target, $ytdMonths),
+                // Year to date is the one-year period January..month: periodTarget() with this year's uploaded months (the key
+                // only pairs the value with its months).
+                'ytd_target' => $this->periodTarget($kpi, [0 => $target], [0 => $ytdMonths]),
                 'ytd_efficiency' => $this->efficiency($ytdMeasured, $target, $ytdMonths),
                 'year_share' => $this->efficiency($ytdMeasured, $target, 12),
             ];
@@ -661,6 +943,47 @@ class CommercialKpiService
     }
 
     /**
+     * The target of a period of uploaded months: for each year, that year's monthly value x the number of the period's months
+     * in that year (targetFor()), added up. Null when the period has no months, or when any year with months has no target
+     * (never a partial sum). Year to date is the special case of one year: January..month.
+     *
+     * @param  array<int, string|int|null>  $monthlyByYear  [year => monthly value]
+     * @param  array<int, int>  $monthsByYear  [year => uploaded months of the period in that year]
+     */
+    public function periodTarget(string $kpi, array $monthlyByYear, array $monthsByYear): string|int|null
+    {
+        $monthsByYear = array_filter($monthsByYear, fn ($months) => $months > 0);
+
+        if ($monthsByYear === []) {
+            return null;
+        }
+
+        $total = $kpi === 'sales' ? '0.000' : 0;
+
+        foreach ($monthsByYear as $year => $months) {
+            $part = $this->targetFor($kpi, $monthlyByYear[$year] ?? null, $months);
+
+            if ($part === null) {
+                return null;
+            }
+
+            $total = $kpi === 'sales' ? Volume::add($total, $part) : $total + (int) $part;
+        }
+
+        return $total;
+    }
+
+    /** The change between two efficiencies in percentage points (one decimal); null when either is missing. */
+    public function points(?float $now, ?float $before): ?float
+    {
+        if ($now === null || $before === null) {
+            return null;
+        }
+
+        return (float) Decimal::round(bcsub(number_format($now, 1, '.', ''), number_format($before, 1, '.', ''), 1), 1);
+    }
+
+    /**
      * Efficiency in percent (one decimal): actual / (monthly target x months) x 100. One month for a month, the months with an
      * upload for year to date, 12 for the share of the year's target. Null without an actual, a target or on a zero target.
      */
@@ -761,6 +1084,36 @@ class CommercialKpiService
         $ratio = bcdiv(bcsub((string) $now, (string) $before, 6), ltrim((string) $before, '-'), 6);
 
         return (float) Decimal::round(bcmul($ratio, '100', 6), 1);
+    }
+
+    /**
+     * The colour bands of a collection ratio (collection / billing) on the Dashboard's heat table and its PDF, defined ONCE:
+     * from the highest band down, a ratio at or above `min` percent is in that band. `pdf` is the literal fill of the PDF
+     * (Dompdf has no CSS variables); the screen colours the same keys with `com-heat-{key}` (tokens, light and dark).
+     */
+    public const RATIO_BANDS = [
+        'high' => ['min' => 90, 'label' => '90% and over', 'pdf' => '#9ec5ee'],
+        'good' => ['min' => 85, 'label' => '85% to under 90%', 'pdf' => '#c7ddf5'],
+        'fair' => ['min' => 80, 'label' => '80% to under 85%', 'pdf' => '#e6effa'],
+        'low' => ['min' => null, 'label' => 'Under 80%', 'pdf' => '#fbdcb8'],
+    ];
+
+    /** The RATIO_BANDS key of a collection ratio (a fraction, 0.86 = 86%); null without a ratio. */
+    public function ratioBand(?float $ratio): ?string
+    {
+        if ($ratio === null) {
+            return null;
+        }
+
+        $percent = bcmul(number_format($ratio, 6, '.', ''), '100', 4);
+
+        foreach (self::RATIO_BANDS as $key => $band) {
+            if ($band['min'] === null || bccomp($percent, (string) $band['min'], 4) >= 0) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 
     /** green at 100 % and above, amber from 85 %, red below; null without an efficiency. */

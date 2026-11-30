@@ -77,6 +77,50 @@ function formatter(unit) {
     return unit ? (value) => `${number(value)} ${unit}` : number;
 }
 
+// A reference line across the value axis (e.g. 100% on an efficiency chart): `reference: {value, label}`.
+const referenceLine = {
+    id: 'gwlReference',
+    afterDatasetsDraw(chart, args, options) {
+        if (! options || options.value === undefined || options.value === null) {
+            return;
+        }
+
+        const horizontal = chart.options.indexAxis === 'y';
+        const scale = horizontal ? chart.scales.x : chart.scales.y;
+
+        if (! scale) {
+            return;
+        }
+
+        const at = scale.getPixelForValue(Number(options.value));
+        const { ctx, chartArea } = chart;
+
+        ctx.save();
+        ctx.strokeStyle = token('--color-ink-2');
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+
+        if (horizontal) {
+            ctx.moveTo(at, chartArea.top);
+            ctx.lineTo(at, chartArea.bottom);
+        } else {
+            ctx.moveTo(chartArea.left, at);
+            ctx.lineTo(chartArea.right, at);
+        }
+
+        ctx.stroke();
+
+        if (options.label) {
+            ctx.fillStyle = token('--color-ink-2');
+            ctx.font = `600 11px ${token('--font-sans') || 'sans-serif'}`;
+            ctx.textAlign = horizontal ? 'center' : 'right';
+            ctx.fillText(options.label, horizontal ? at : chartArea.right, horizontal ? chartArea.top - 4 : at - 4);
+        }
+
+        ctx.restore();
+    },
+};
+
 // Total in the middle of a doughnut.
 const centerTotal = {
     id: 'gwlCenterTotal',
@@ -100,7 +144,8 @@ const centerTotal = {
         ctx.textBaseline = 'middle';
         ctx.fillStyle = token('--color-ink');
         ctx.font = `700 22px ${token('--font-sans') || 'sans-serif'}`;
-        ctx.fillText(total.toLocaleString(), x, y - (options.caption ? 8 : 0));
+        // `center-text` replaces the summed total with a text the service wrote (e.g. "7.60M").
+        ctx.fillText(options.text || total.toLocaleString(), x, y - (options.caption ? 8 : 0));
 
         if (options.caption) {
             ctx.fillStyle = token('--color-ink-3');
@@ -162,11 +207,16 @@ function buildConfig(config, labels, series) {
         }
 
         if (isLine) {
+            // On a line chart a series may fill its own area (`fill: true`) or be a dashed reference line (`dashed: true`,
+            // e.g. a monthly target), so one chart can mix them.
+            const filled = type === 'area' || Boolean(item.fill);
+
             return {
                 label: item.label,
                 data: item.data || [],
                 borderColor: base,
-                backgroundColor: type === 'area'
+                borderDash: item.dashed ? [6, 4] : undefined,
+                backgroundColor: filled
                     ? (context) => {
                         const { chartArea, ctx } = context.chart;
 
@@ -181,9 +231,9 @@ function buildConfig(config, labels, series) {
                         return gradient;
                     }
                     : base,
-                fill: type === 'area' ? 'origin' : false,
+                fill: filled && ! item.dashed ? 'origin' : false,
                 borderWidth: 2,
-                tension: 0.35,
+                tension: item.dashed ? 0 : 0.35,
                 cubicInterpolationMode: 'monotone',
                 pointRadius: (item.data || []).length === 1 ? 4 : 0,
                 pointHoverRadius: 5,
@@ -228,6 +278,25 @@ function buildConfig(config, labels, series) {
             barPercentage: 0.9,
         };
     });
+
+    // `notes` (one text or null per label): an invisible helper series so the tooltip opens on a label whose values are gaps
+    // (null), and says why there is no figure. It is left out of the legend, the scale and the table.
+    const notes = Array.isArray(config.notes) ? config.notes : null;
+
+    if (notes && notes.some(Boolean) && ! isDoughnut && ! isScatter) {
+        datasets.push({
+            type: 'line',
+            label: '',
+            gwlNotes: true,
+            data: labels.map(() => 0),
+            borderColor: 'transparent',
+            backgroundColor: 'transparent',
+            borderWidth: 0,
+            pointRadius: 0,
+            pointHoverRadius: 0,
+            fill: false,
+        });
+    }
 
     const showLegend = config.legend === false
         ? false
@@ -278,7 +347,7 @@ function buildConfig(config, labels, series) {
     return {
         type: isDoughnut ? 'doughnut' : (isScatter ? 'scatter' : (isLine ? 'line' : 'bar')),
         data: { labels, datasets },
-        plugins: [centerTotal],
+        plugins: [centerTotal, referenceLine],
         options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -295,6 +364,7 @@ function buildConfig(config, labels, series) {
                     position: config.legend === 'bottom' || config.legend === 'right' ? config.legend : (isDoughnut ? 'right' : 'bottom'),
                     align: isDoughnut ? 'center' : 'start',
                     labels: {
+                        filter: (item, data) => ! data.datasets[item.datasetIndex]?.gwlNotes,
                         color: ink2,
                         usePointStyle: true,
                         pointStyle: 'circle',
@@ -316,8 +386,13 @@ function buildConfig(config, labels, series) {
                     usePointStyle: true,
                     titleFont: { family: font, size: 13, weight: '700' },
                     bodyFont: { family: font, size: 13 },
+                    filter: (item) => ! item.dataset.gwlNotes || Boolean(notes?.[item.dataIndex]),
                     callbacks: {
                         label(context) {
+                            if (context.dataset.gwlNotes) {
+                                return ` ${notes[context.dataIndex]}`;
+                            }
+
                             const value = context.parsed?.x !== undefined && horizontal ? context.parsed.x : (context.parsed?.y ?? context.parsed);
 
                             if (isScatter) {
@@ -337,7 +412,8 @@ function buildConfig(config, labels, series) {
                         },
                     },
                 },
-                gwlCenterTotal: { enabled: Boolean(config.center), caption: config.centerCaption || '' },
+                gwlCenterTotal: { enabled: Boolean(config.center), caption: config.centerCaption || '', text: config.centerText || '' },
+                gwlReference: config.reference || null,
             },
         },
     };
@@ -421,8 +497,13 @@ function registerChart(Alpine) {
                 values: this.series.map((item) => {
                     const point = (item.data || [])[index];
 
-                    return point !== null && typeof point === 'object' ? `${formatter(config.unit)(point.x)} / ${formatter(config.unit)(point.y)}` : formatter(config.unit)(point);
+                    if (point === null || point === undefined) {
+                        return '-';
+                    }
+
+                    return typeof point === 'object' ? `${formatter(config.unit)(point.x)} / ${formatter(config.unit)(point.y)}` : formatter(config.unit)(point);
                 }),
+                note: Array.isArray(config.notes) ? (config.notes[index] || '') : '',
             }));
         },
     }));

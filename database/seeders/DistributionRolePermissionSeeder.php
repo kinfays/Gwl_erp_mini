@@ -12,14 +12,15 @@ use Illuminate\Database\Seeder;
  * for fresh installs (the migrations run before RoleSeeder there) and for tests that seed roles themselves:
  *  - distribution_officer and super_admin: every distribution.* permission and the module;
  *  - district_manager: distribution.view and the module (read-only, their own district: DistributionScope).
+ *  - distribution.view_nrw (migration 2026_11_29_000002_seed_nrw_permissions): all three, read-only, volumes only.
  * Nobody else holds any.
  */
 class DistributionRolePermissionSeeder extends Seeder
 {
     public const GRANTS = [
-        'distribution_officer' => ['distribution.view', 'distribution.record_siv', 'distribution.export'],
-        'super_admin' => ['distribution.view', 'distribution.record_siv', 'distribution.export'],
-        'district_manager' => ['distribution.view'],
+        'distribution_officer' => ['distribution.view', 'distribution.record_siv', 'distribution.export', 'distribution.view_nrw'],
+        'super_admin' => ['distribution.view', 'distribution.record_siv', 'distribution.export', 'distribution.view_nrw'],
+        'district_manager' => ['distribution.view', 'distribution.view_nrw'],
     ];
 
     public function run(): void

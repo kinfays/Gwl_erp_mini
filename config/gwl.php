@@ -130,6 +130,11 @@ return [
     // Seconds the computed figures are cached (the key carries CommercialBooksVersion, so a publish, void or target change
     // is seen at once).
     'commercial_cache_seconds' => (int) env('GWL_COMMERCIAL_CACHE_SECONDS', 600),
+    // The Overview's Dashboard tab (DashboardService): the longest report period (From..To), in calendar months.
+    'commercial_dashboard_max_months' => (int) env('GWL_COMMERCIAL_DASHBOARD_MAX_MONTHS', 24),
+    // Non-revenue water (NRW, Services/Commercial/NrwService; needs BOTH the Commercial and the Distribution module): most rows
+    // one NRW download (Commercial Excel/PDF, Distribution Excel) may hold. Counted as district rows plus trend rows.
+    'nrw_export_max_rows' => (int) env('GWL_NRW_EXPORT_MAX_ROWS', 2000),
     // File district names that do not match an ERP district by name: "FILE NAME=ERP district name;OTHER=Other name".
     // DistrictResolver also matches the parts of an ERP name written with a slash (file "KANESHIE" = "Kaneshie/ Awudome District").
     'commercial_district_aliases' => collect(explode(';', (string) env('GWL_COMMERCIAL_DISTRICT_ALIASES', '')))

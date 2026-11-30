@@ -618,6 +618,13 @@ if (config('gwl.distribution_module_enabled')) {
                 ->whereNumber('district')
                 ->middleware(['permission:distribution.export', 'throttle:30,1'])
                 ->name('export.year');
+            // Non-revenue water (volumes only; NrwService): only when the Commercial module is on too.
+            if (config('gwl.commercial_module_enabled')) {
+                Route::get('/nrw', [DistributionController::class, 'nrw'])->middleware('permission:distribution.view_nrw')->name('nrw');
+                Route::get('/export/nrw', [DistributionExportController::class, 'nrw'])
+                    ->middleware(['permission:distribution.export', 'permission:distribution.view_nrw', 'throttle:30,1'])
+                    ->name('export.nrw');
+            }
         });
 }
 
@@ -637,11 +644,19 @@ if (config('gwl.commercial_module_enabled')) {
             Route::get('/growth', [CommercialController::class, 'growth'])->middleware('permission:commercial.view_customers')->name('growth');
             Route::get('/trends', [CommercialController::class, 'trends'])->middleware('permission:commercial.view')->name('trends');
             Route::get('/export/{report}/{format}', [CommercialExportController::class, 'download'])
-                ->whereIn('report', ['overview', 'district', 'rankings', 'debtors', 'new_customers'])
+                ->whereIn('report', ['overview', 'district', 'rankings', 'debtors', 'new_customers', 'dashboard'])
                 ->whereIn('format', ['xlsx', 'pdf'])
                 ->middleware(['permission:commercial.export', 'throttle:30,1'])
                 ->name('export');
             Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.view')->name('targets');
+            // Non-revenue water (NrwService): only when the Distribution module is on too (supplied comes from its SIV).
+            if (config('gwl.distribution_module_enabled')) {
+                Route::get('/nrw', [CommercialController::class, 'nrw'])->middleware('permission:commercial.view_nrw')->name('nrw');
+                Route::get('/export/nrw/{format}', [CommercialExportController::class, 'nrw'])
+                    ->whereIn('format', ['xlsx', 'pdf'])
+                    ->middleware(['permission:commercial.export', 'permission:commercial.view_nrw', 'throttle:30,1'])
+                    ->name('export.nrw');
+            }
             // Which service categories are Private, MDAs or Others (CategoryGroups): super_admin only.
             Route::get('/category-groups', [CommercialController::class, 'categories'])->middleware('role:super_admin')->name('categories');
             Route::get('/uploads', [CommercialController::class, 'uploads'])->middleware('permission:commercial.upload')->name('uploads');

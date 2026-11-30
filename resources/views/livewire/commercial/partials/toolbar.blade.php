@@ -1,4 +1,4 @@
-{{-- Region (super_admin / Head Office reading every region), month (uploaded months only) and the Private / Government (MDAs) / Others / All
+{{-- Region (super_admin / Head Office reading every region), month (uploaded months only; or a screen's own `$toolbarExtra`) and the Private / Government (MDAs) / Others / All
      switch, with a "What is in ...?" note listing the categories of the chosen group (CategoryGroups, the only mapping). --}}
 @php
     $chosen = \App\Services\Commercial\Vocabulary::segment($segment ?? 'private');
@@ -20,6 +20,10 @@
                 @endforeach
             </x-ui.select>
         @endif
+        @isset($toolbarExtra)
+            {{-- A screen's own choices (the Dashboard's From / To period and District select). --}}
+            @include($toolbarExtra)
+        @endisset
         @if ($showSegments ?? true)
             <div class="ui-field">
                 <span class="ui-label" aria-hidden="true">Customers</span>

@@ -16,9 +16,10 @@ class CommercialAccessTest extends CommercialTestCase
     public function test_the_grants_and_the_module_access(): void
     {
         $expected = [
-            'regional_commercial_manager' => ['commercial.export', 'commercial.manage_targets', 'commercial.upload', 'commercial.view', 'commercial.view_customers'],
-            'commercial_officer' => ['commercial.export', 'commercial.upload', 'commercial.view', 'commercial.view_customers'],
-            'district_manager' => ['commercial.view', 'commercial.view_customers'],
+            // commercial.view_nrw: migration 2026_11_29_000002_seed_nrw_permissions (NRW, read-only).
+            'regional_commercial_manager' => ['commercial.export', 'commercial.manage_targets', 'commercial.upload', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
+            'commercial_officer' => ['commercial.export', 'commercial.upload', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
+            'district_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
         ];
 
         foreach ($expected as $name => $permissions) {

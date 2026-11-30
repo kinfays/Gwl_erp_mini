@@ -70,7 +70,7 @@ Both are recognised by name (`LIKE '%head office%'` / `'%regional office%'`), th
   3. Inside one transaction, the district and then the reading are re-read `lockForUpdate` inside the reach, and the write is authorised on that copy.
   4. The rule is applied.
   5. One `AuditLog::record` row is written.
-  6. Nothing else is fired.
+  6. After the commit, `DistributionBooksVersion` of the district's region is bumped (so NRW reads the change). Nothing else is fired.
 - **Audit rows** hold the reading id, `district_id`, the period (`Y-m`) and field names only: never a volume or a reason.
 - **`monthTable()`** gives each district one state for the month, in three queries whatever the number of districts. The total adds only entered districts and is `null` when none is entered, never 0.
 
@@ -105,7 +105,7 @@ Both are recognised by name (`LIKE '%head office%'` / `'%regional office%'`), th
 
 ## 5. Permissions and roles
 
-- Permissions (module `distribution`): `distribution.view`, `distribution.record_siv`, `distribution.export`. `distribution.manage_supply_points` was removed by the rework migration.
+- Permissions (module `distribution`): `distribution.view`, `distribution.record_siv`, `distribution.export`, `distribution.view_nrw` (non-revenue water, volumes only, section 12; officer, district manager, super_admin). `distribution.manage_supply_points` was removed by the rework migration.
 - Grants:
 
 | Role | Permissions | Module |
@@ -181,7 +181,7 @@ php artisan db:seed --class=DistributionDemoSeeder
 - `regional_chief_manager` gets nothing by default. The scope already treats any regional holder of `distribution.view` as a region reader.
 - The current month can be entered; only later months are "future". The month view opens on the previous month.
 - Voided months are kept (with the reason) but not shown or exported. The audit log records the void.
-- Out of scope, but the schema and services leave room for: consumption, losses / non-revenue water, billing, charts, approvals and notifications.
+- Out of scope, but the schema and services leave room for: consumption, billing, approvals and notifications. Non-revenue water was added on 29 Nov 2026 (section 12).
 
 ## 11. Tests
 
@@ -193,3 +193,37 @@ php artisan db:seed --class=DistributionDemoSeeder
 - `DistributionScreensTest`: month view entry and total, "Enter … first", first reading, year view edit and void, district switch (404 outside), district manager one row and no controls, super_admin region pick.
 - `DistributionFeatureFlagTest`: defaults, flag off (routes rebuilt at boot), demo seeder.
 - `DistributionReworkMigrationTest`: backfill by name and by district id, an unmappable and a regional-office supply point reported with nothing changed, a district-month collision.
+- NRW: `tests/Feature/Commercial/NrwCalculationTest` and `NrwAccessTest` (Distribution reach, volumes only, the export, the books version, both flags).
+
+## 12. Non-revenue water (NRW, added 29 Nov 2026)
+
+Worked out ONLY by `Services/Commercial/NrwService` (docs/23-module-commercial.md section 13 holds every definition, the
+statuses and their order). Distribution's part:
+
+- **`Services/Distribution/SupplyReader`** is the ONLY way another module reaches SIV (read-only). For a set of districts and
+  months it returns `district_id`, month, `initial`, `final`, the STORED `volume_supplied`, `previous_final` (the Final of the
+  district's previous live reading, null for a first month) and the SIV status, `entered` or `not_entered` (live readings
+  only; a voided month is not entered). Every pair asked for comes back, so a missing month is said, never 0.
+  - `forViewer($user, ...)` narrows the districts with `DistributionScope::districts($user)`; `forDistricts(...)` with
+    `DistributionScope::sivDistricts()` only, for a caller that has already scoped them with its own module's scope (the
+    Commercial screen, through `CommercialScope`). NRW never recomputes Final - Initial: `SivService::supplied()` stays the
+    one calculation of the volume.
+  - SIV has no stored status column: the month view's states (`entered`, `open`, `open_first`, `blocked`, `before_start`,
+    `future`) collapse on screen to "Entered / Not entered"; the reader exposes those two.
+- **`DistributionBooksVersion`** (new, the twin of `CommercialBooksVersion`): a counter per region bumped by `SivService` after
+  every record, edit and void commits. The NRW cache key carries it, so a SIV change shows in NRW the next time it is read.
+- **Distribution > Non-revenue water** (`distribution.nrw`, `/distribution/nrw?month=&region=`, `distribution.view_nrw`):
+  supplied, billed (all customers) and NRW in m3, NRW %, billed per 100 supplied, the status and the 12-month trend (region or
+  a district, optional 3-month rolling line), indicative. **Volumes only**: the payload built for this view has no money
+  (no billed rate, no value of water lost), no estimated share, no customers, no balances and no collection (the keys are
+  removed by `NrwService`, not blanked), so neither the screen nor the export can show them. Reach is `DistributionScope`
+  (the officer's region; a district manager's own district; Head Office nothing by default; super_admin picks a region; a
+  district picked for the trend is re-resolved inside it: 404 outside). A district name opens its year view.
+- **Export** (`distribution.export.nrw`, `/distribution/export/nrw?month=&region=`, Excel): `distribution.export` AND
+  `distribution.view_nrw`; the shared NRW layout `CommercialExportService::nrw()` (it prints only the keys the payload
+  carries); cap `gwl.nrw_export_max_rows`; one audit row `distribution.export_nrw` (region id, period, counts).
+- **Permission** `distribution.view_nrw`: `distribution_officer`, `district_manager`, `super_admin` (migration
+  `2026_11_29_000002_seed_nrw_permissions`, mirrored in `PermissionSeeder` and `DistributionRolePermissionSeeder`).
+- **Both flags.** No NRW route, sidebar entry or export exists unless `GWL_DISTRIBUTION_MODULE_ENABLED` AND
+  `GWL_COMMERCIAL_MODULE_ENABLED` are on; a component mounted anyway says the Commercial module is off and shows nothing else.
+- There is no NRW target.
