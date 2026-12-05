@@ -28,7 +28,7 @@ use Illuminate\Validation\ValidationException;
  */
 class TargetService
 {
-    /** The groups that have targets (Others has none). */
+    /** The groups that have targets: the counted groups, Private and Government (MDAs). */
     public const SEGMENTS = [CategoryGroups::PRIVATE, CategoryGroups::MDA];
 
     public const KPIS = ['sales', 'billing', 'collection'];

@@ -121,6 +121,97 @@ const referenceLine = {
     },
 };
 
+// The value of each bar written just after its end (above it on a vertical chart): `valueLabels`, one ready-made string per
+// label, formatted on the server. Only the first series is labelled; nothing is calculated or formatted here. The colour is
+// read when it is drawn, so it follows the light / dark theme. On a doughnut the string is written in the middle of its slice
+// (white, skipped on a slice too thin to hold it).
+const valueLabelFont = () => `600 11px ${token('--font-sans') || 'sans-serif'}`;
+
+function textWidth(texts) {
+    const context = document.createElement('canvas').getContext('2d');
+
+    if (! context) {
+        return Math.max(0, ...texts.map((text) => String(text).length * 7));
+    }
+
+    context.font = valueLabelFont();
+
+    return Math.max(0, ...texts.map((text) => context.measureText(String(text)).width));
+}
+
+const valueLabels = {
+    id: 'gwlValueLabels',
+    afterDatasetsDraw(chart, args, options) {
+        const texts = options?.texts;
+
+        if (! Array.isArray(texts) || texts.length === 0) {
+            return;
+        }
+
+        const meta = chart.getDatasetMeta(0);
+
+        if (meta && ! meta.hidden && chart.config.type === 'doughnut') {
+            const { ctx } = chart;
+
+            ctx.save();
+            ctx.fillStyle = '#ffffff';
+            ctx.font = valueLabelFont();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            meta.data.forEach((arc, index) => {
+                const text = texts[index];
+
+                // A slice narrower than about 20 degrees has no room for its text (the table and tooltip still give it).
+                if (! text || ! arc || (arc.endAngle - arc.startAngle) < 0.35) {
+                    return;
+                }
+
+                const { x, y } = arc.tooltipPosition();
+                ctx.fillText(text, x, y);
+            });
+
+            ctx.restore();
+
+            return;
+        }
+
+        if (! meta || meta.hidden || meta.type !== 'bar') {
+            return;
+        }
+
+        const horizontal = chart.options.indexAxis === 'y';
+        const { ctx, chartArea } = chart;
+
+        ctx.save();
+        ctx.fillStyle = token('--color-ink-2');
+        ctx.font = valueLabelFont();
+
+        meta.data.forEach((bar, index) => {
+            const text = texts[index];
+
+            if (! text) {
+                return;
+            }
+
+            if (horizontal) {
+                // A bar with no value (a gap) starts at the axis: the text then sits next to the axis.
+                const end = Number.isFinite(bar.x) ? bar.x : chartArea.left;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(text, Math.min(end + 6, chartArea.right + 6), bar.y);
+            } else {
+                const top = Number.isFinite(bar.y) ? bar.y : chartArea.bottom;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                ctx.fillText(text, bar.x, Math.max(top - 4, chartArea.top - 4));
+            }
+        });
+
+        ctx.restore();
+    },
+};
+
 // Total in the middle of a doughnut.
 const centerTotal = {
     id: 'gwlCenterTotal',
@@ -298,6 +389,10 @@ function buildConfig(config, labels, series) {
         });
     }
 
+    const hasValueLabels = Array.isArray(config.valueLabels) && config.valueLabels.length > 0 && ! isLine && ! isScatter;
+    // A doughnut writes its texts inside the slices: no room to reserve beside it.
+    const labelRoom = hasValueLabels && ! isDoughnut ? Math.ceil(textWidth(config.valueLabels)) + 14 : 0;
+
     const showLegend = config.legend === false
         ? false
         : (isDoughnut || series.length > 1 || config.legend);
@@ -347,7 +442,7 @@ function buildConfig(config, labels, series) {
     return {
         type: isDoughnut ? 'doughnut' : (isScatter ? 'scatter' : (isLine ? 'line' : 'bar')),
         data: { labels, datasets },
-        plugins: [centerTotal, referenceLine],
+        plugins: [centerTotal, referenceLine, valueLabels],
         options: {
             responsive: true,
             maintainAspectRatio: false,
@@ -355,7 +450,8 @@ function buildConfig(config, labels, series) {
             indexAxis: horizontal ? 'y' : 'x',
             cutout: isDoughnut ? '68%' : undefined,
             interaction: isDoughnut || isScatter ? { mode: 'nearest', intersect: true } : { mode: 'index', intersect: false },
-            layout: { padding: isDoughnut ? 4 : { top: 6, right: 8 } },
+            // Room for the value labels after the bars (at the right, or on top of vertical bars), so none is clipped.
+            layout: { padding: isDoughnut ? 4 : { top: labelRoom && ! horizontal ? 20 : 6, right: labelRoom && horizontal ? labelRoom : 8 } },
             font: { family: font, size: 12 },
             scales: isDoughnut ? {} : (isScatter ? { x: scatterAxis(config.xLabel, config.unit), y: scatterAxis(config.label, config.unit) } : (horizontal ? { x: valueAxis, y: categoryAxis } : { x: categoryAxis, y: valueAxis })),
             plugins: {
@@ -414,6 +510,7 @@ function buildConfig(config, labels, series) {
                 },
                 gwlCenterTotal: { enabled: Boolean(config.center), caption: config.centerCaption || '', text: config.centerText || '' },
                 gwlReference: config.reference || null,
+                gwlValueLabels: { texts: hasValueLabels ? config.valueLabels : null },
             },
         },
     };

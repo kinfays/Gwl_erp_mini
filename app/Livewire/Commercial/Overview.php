@@ -6,6 +6,7 @@ use App\Livewire\Commercial\Concerns\PicksMonthAndSegment;
 use App\Livewire\Commercial\Concerns\ScopesCommercialByActor;
 use App\Livewire\Concerns\EnforcesModuleAccess;
 use App\Models\District;
+use App\Services\Commercial\BreakdownService;
 use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\CommercialKpiService;
 use App\Services\Commercial\DashboardService;
@@ -22,6 +23,8 @@ use Livewire\Component;
  *    efficiency ring, arrow against last month), "Districts at a glance" and "Things to look at". Every figure is
  *    CommercialKpiService's; the list is InsightService's.
  *  - Dashboard: the same figures over a report period of uploaded months (From..To), composed ONLY by DashboardService.
+ *  - Breakdown: one month by account status, bill status, consumption band and the top 10 routes, worked out ONLY by
+ *    BreakdownService (customer rows: needs commercial.view_customers, 403 without it; the tab is not offered then).
  * Each tab runs only its own queries; the Overview's month and the Dashboard's period are separate.
  */
 class Overview extends Component
@@ -30,7 +33,7 @@ class Overview extends Component
     use PicksMonthAndSegment;
     use ScopesCommercialByActor;
 
-    public const TABS = ['overview' => 'Overview', 'dashboard' => 'Dashboard'];
+    public const TABS = ['overview' => 'Overview', 'dashboard' => 'Dashboard', 'breakdown' => 'Breakdown'];
 
     #[Url(except: 'overview')]
     public $tab = 'overview';
@@ -42,7 +45,7 @@ class Overview extends Component
     #[Url(except: null)]
     public $to = null;
 
-    /** The Dashboard's District select (people who read a whole region): a district id, re-resolved inside the reach. */
+    /** The Dashboard's and Breakdown's District select (people who read a whole region): a district id, re-resolved inside the reach. */
     #[Url(except: null)]
     public $district = null;
 
@@ -76,7 +79,58 @@ class Overview extends Component
     {
         $this->tab = self::tab($this->tab);
 
-        return $this->tab === 'dashboard' ? $this->renderDashboard($kpi) : $this->renderOverview($kpi);
+        return match ($this->tab) {
+            'dashboard' => $this->renderDashboard($kpi),
+            'breakdown' => $this->renderBreakdown($kpi),
+            default => $this->renderOverview($kpi),
+        };
+    }
+
+    /**
+     * The District select of a region reader, resolved inside the reach and the region on screen before anything else (out of
+     * reach, a sibling, another region: 404). Null for "All districts".
+     */
+    protected function pickedDistrict(?int $regionId): ?District
+    {
+        if ($this->district === null || $this->district === '') {
+            return null;
+        }
+
+        $district = $regionId
+            ? $this->scope()->districtsIn($this->actor(), $regionId)->where('districts.region_id', $regionId)->whereKey((int) $this->district)->first()
+            : null;
+        abort_unless($district instanceof District && (string) $district->id === (string) $this->district, 404);
+
+        return $district;
+    }
+
+    /** @return array<int, string> the District select's choices (id => name) for a region reader, else none. */
+    protected function districtChoices(bool $readsRegion, ?int $regionId): array
+    {
+        return $readsRegion && $regionId
+            ? $this->scope()->districtsIn($this->actor(), $regionId)->where('districts.region_id', $regionId)->orderBy('district_name')->pluck('districts.district_name', 'districts.id')->all()
+            : [];
+    }
+
+    protected function renderBreakdown(CommercialKpiService $kpi)
+    {
+        $this->guard('commercial.view_customers');
+        $actor = $this->actor();
+        $context = $this->monthContext();
+        $district = $this->pickedDistrict($context['region_id']);
+        $readsRegion = app(DashboardService::class)->readsRegion($actor);
+
+        return view('livewire.commercial.overview', [
+            ...$this->commonView(),
+            'tab' => 'breakdown',
+            'context' => $context,
+            'months' => $context['months'],
+            'breakdown' => $context['month'] ? app(BreakdownService::class)->build($actor, $context['month'], $this->segment, $this->regionId, $district) : null,
+            'readsRegion' => $readsRegion,
+            'districtChoices' => $this->districtChoices($readsRegion, $context['region_id']),
+            'mayUpload' => $this->scope()->mayUpload($actor),
+            'canExport' => $this->scope()->mayExport($actor),
+        ]);
     }
 
     protected function renderOverview(CommercialKpiService $kpi)
@@ -112,14 +166,7 @@ class Overview extends Component
         $readsRegion = $dashboard->readsRegion($actor);
 
         // The District select, resolved inside the reach before anything else (out of reach, a sibling, another region: 404).
-        $district = null;
-
-        if ($this->district !== null && $this->district !== '') {
-            $district = $context['region_id']
-                ? $this->scope()->districtsIn($actor, $context['region_id'])->where('districts.region_id', $context['region_id'])->whereKey((int) $this->district)->first()
-                : null;
-            abort_unless($district instanceof District && (string) $district->id === (string) $this->district, 404);
-        }
+        $district = $this->pickedDistrict($context['region_id']);
 
         $period = $dashboard->period($context['months'], $this->from, $this->to);
         $this->from = $period['from'];
@@ -134,9 +181,7 @@ class Overview extends Component
             'period' => $period,
             'dashboard' => $payload,
             'readsRegion' => $readsRegion,
-            'districtChoices' => $readsRegion && $context['region_id']
-                ? $this->scope()->districtsIn($actor, $context['region_id'])->where('districts.region_id', $context['region_id'])->orderBy('district_name')->pluck('districts.district_name', 'districts.id')->all()
-                : [],
+            'districtChoices' => $this->districtChoices($readsRegion, $context['region_id']),
             'mayUpload' => $this->scope()->mayUpload($actor),
             'canExport' => $this->scope()->mayExport($actor),
         ]);

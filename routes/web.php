@@ -644,7 +644,7 @@ if (config('gwl.commercial_module_enabled')) {
             Route::get('/growth', [CommercialController::class, 'growth'])->middleware('permission:commercial.view_customers')->name('growth');
             Route::get('/trends', [CommercialController::class, 'trends'])->middleware('permission:commercial.view')->name('trends');
             Route::get('/export/{report}/{format}', [CommercialExportController::class, 'download'])
-                ->whereIn('report', ['overview', 'district', 'rankings', 'debtors', 'new_customers', 'dashboard'])
+                ->whereIn('report', ['overview', 'district', 'rankings', 'breakdown', 'debtors', 'new_customers', 'growth_accounts', 'dashboard', 'balances'])
                 ->whereIn('format', ['xlsx', 'pdf'])
                 ->middleware(['permission:commercial.export', 'throttle:30,1'])
                 ->name('export');

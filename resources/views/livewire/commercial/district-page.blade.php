@@ -85,7 +85,7 @@
                 @endforeach
             </x-ui.table>
             @if ($targets)
-                <div class="p-4"><p class="cell-muted">The target so far is the monthly target x the months uploaded this year (a month never uploaded does not count). The year's target is the monthly target x 12.@if ($payload['efficiency_label']) Efficiency here is the {{ $payload['efficiency_label'] }}.@endif</p></div>
+                <div class="p-4"><p class="cell-muted">The target so far is the monthly target x the months uploaded this year (a month never uploaded does not count). The year's target is the monthly target x 12.</p></div>
             @endif
         </x-ui.card>
 
@@ -137,7 +137,7 @@
                         <th scope="col" class="num">{!! $sortHeader('collection', 'Collection (GH¢)') !!}</th>
                         <th scope="col" class="num">{!! $sortHeader('collection_ratio', 'Collection ratio') !!}</th>
                         <th scope="col" class="num">{!! $sortHeader('share', 'Share of billing') !!}</th>
-                        <th scope="col" class="num">{!! $sortHeader('owed', 'Owed (GH¢)') !!}</th>
+                        <th scope="col" class="num">{!! $sortHeader('owed', 'Total Arrears (GH¢)') !!} @include('livewire.commercial.partials.info-tip', ['text' => \App\Services\Commercial\Vocabulary::TOTAL_ARREARS_INFO])</th>
                     </tr>
                 </x-slot:head>
                 @forelse ($routes as $route)
@@ -155,7 +155,7 @@
                     <x-ui.empty-row :colspan="8" icon="search" title="No route matches." />
                 @endforelse
             </x-ui.table>
-            <div class="p-4"><p class="cell-muted">Routes have no targets, so no efficiency. "Owed" adds up the balances above zero only; customers in credit are not netted off.</p></div>
+            <div class="p-4"><p class="cell-muted">Routes have no targets, so no efficiency. "Total Arrears" adds up the balances above zero only; customers in credit are not netted off.</p></div>
         </x-ui.card>
     @endif
 

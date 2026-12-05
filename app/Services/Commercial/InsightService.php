@@ -36,7 +36,7 @@ class InsightService
             $f = $mdaTotal['figures'];
             $items[] = [
                 'tone' => $mdaTotal['collection_ratio'] !== null && $mdaTotal['collection_ratio'] < 0.5 ? 'danger' : 'warning',
-                'text' => 'Government (MDAs) owe '.Format::kpi('billing', $f['owed'], true).' and paid '.Format::kpi('collection', $f['collection'], true).' this month'
+                'text' => 'Government (MDAs) have '.Format::kpi('billing', $f['owed'], true).' in '.Vocabulary::TOTAL_ARREARS.' and paid '.Format::kpi('collection', $f['collection'], true).' this month'
                     .($mdaTotal['collection_ratio'] !== null ? ' ('.app(CommercialKpiService::class)->collectionRatioSentence($mdaTotal['collection_ratio']).').' : '.'),
                 'route' => $this->scope->seesCustomers($user) ? 'commercial.debtors' : 'commercial.trends',
                 'params' => ['month' => $month, 'segment' => Vocabulary::MDA],
@@ -85,7 +85,7 @@ class InsightService
             }
 
             if ($row['estimated_share'] !== null && $row['estimated_share'] >= 10) {
-                $items[] = ['tone' => 'warning', 'text' => Format::percent($row['estimated_share'], 0).' of '.$row['name'].'\'s bills were estimated.', 'route' => 'commercial.trends', 'params' => ['month' => $month]];
+                $items[] = ['tone' => 'warning', 'text' => Format::percent($row['estimated_share'], 0).' of '.$row['name'].'\'s bills were billed on an estimate (either estimate).', 'route' => 'commercial.trends', 'params' => ['month' => $month]];
             }
         }
 

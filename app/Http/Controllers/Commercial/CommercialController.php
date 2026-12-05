@@ -103,7 +103,7 @@ class CommercialController extends Controller
         return view('commercial.page', ['screen' => 'commercial.nrw', 'title' => 'Commercial: non-revenue water (NRW)']);
     }
 
-    /** The category groups (Private / MDAs / Others): super_admin only, re-checked by the screen and CategoryGroups::save(). */
+    /** The category groups (Private / MDAs / Not counted): super_admin only, re-checked by the screen and CategoryGroups::save(). */
     public function categories(Request $request): View
     {
         $this->enforceCommercial($request);

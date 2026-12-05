@@ -217,8 +217,14 @@ class BillingUploadService
             /** @var array<string, int> category code ('' = blank) not in com_category_groups -> customers */
             public array $unmappedCategories = [];
 
+            /** @var array<string, int> category code => customers, for every row whose category is not counted */
+            public array $notCountedCategories = [];
+
             /** The file has no Prev Month Payment / Offset Payment column: collection is Paid This Month only. */
             public bool $paymentsPartial = false;
+
+            /** A file read now keeps ESTIMATE and ESTIMATED apart, so the two estimates can be split. */
+            public bool $estimatesSplit = true;
 
             public array $routeKeys = [];
 
@@ -331,11 +337,10 @@ class BillingUploadService
             $this->warn($s, 'The sheet is called "'.mb_substr($sheet, 0, 40).'" instead of "'.BillingFileReader::EXPECTED_SHEET.'". It was read as the report.');
         }
 
-        if ($s->unmappedCategories !== []) {
-            ksort($s->unmappedCategories, SORT_STRING);
-            $this->warn($s, 'These service categories are not in the category groups, so they are counted under Others as Unknown: '
-                .implode(', ', array_map(fn ($code, $count) => ($code === '' ? 'blank' : $code).' ('.number_format($count).' '.($count === 1 ? 'customer' : 'customers').')', array_keys($s->unmappedCategories), $s->unmappedCategories))
-                .'. The system administrator can place them in a group under Commercial > Category groups.');
+        if ($s->notCountedCategories !== []) {
+            // To the uploader only (the Uploads screen), customers only, never an amount, so a new Private category cannot
+            // disappear unnoticed. Every row is still in the file's reconciliation above.
+            $this->warn($s, self::notCountedSentence(self::notCountedList($s->notCountedCategories)));
         }
 
         $same = ComUpload::query()
@@ -651,6 +656,11 @@ class BillingUploadService
         }
 
         $segment = CategoryGroups::segmentOf($category);
+
+        if (! CategoryGroups::isCounted($segment)) {
+            $s->notCountedCategories[$category] = ($s->notCountedCategories[$category] ?? 0) + 1;
+        }
+
         $meter = Vocabulary::meterStatus($this->value($s, $cells, 'meter_status'));
         $bill = Vocabulary::billStatus($this->value($s, $cells, 'bill_status'));
         $status = mb_substr(trim((string) $this->value($s, $cells, 'account_status')), 0, 40) ?: null;
@@ -697,7 +707,8 @@ class BillingUploadService
         $districtId = $route['district_id'];
         $districtName = $route['district_name'];
 
-        // The preview (shown before publishing) counts every row, mapped or not.
+        // The preview (shown before publishing) counts every row in its totals (the file's own reconciliation); its group
+        // columns and "counted" show only Private and Government.
         $p = &$s->preview[$districtName];
         $p ??= ['district_id' => $districtId, 'name' => $districtId ? ($s->districtNames[$districtName]['district_name'] ?? $districtName) : $districtName, 'routes' => []] + self::blankPreviewFigures();
         $p['routes'][$route['code']] = true;
@@ -766,6 +777,9 @@ class BillingUploadService
             'collection' => $collection,
             'unbilled' => Vocabulary::isUnbilled($c['bill_status']),
             'estimated' => Vocabulary::isEstimated($c['bill_status']),
+            // null when the month's rows cannot tell the two estimates apart (read before they were kept apart)
+            'estimate_no_meter' => $s->estimatesSplit ? Vocabulary::isEstimateNoMeter($c['bill_status']) : null,
+            'estimate_system' => $s->estimatesSplit ? Vocabulary::isEstimateSystem($c['bill_status']) : null,
             'faulty' => Vocabulary::isFaultyOrNoMeter($c['meter_status']),
         ];
 
@@ -789,6 +803,12 @@ class BillingUploadService
             'paid_this_month' => 0, 'prev_month_payment' => 0, 'offset_payment' => 0, 'adjusted' => 0, 'balance_due' => 0,
             'owed_balance' => 0, 'credit_balance' => 0, 'owing_accounts' => 0, 'unbilled_count' => 0, 'estimated_count' => 0,
             'estimated_faulty_count' => 0, 'faulty_or_no_meter_count' => 0, 'disconnected_count' => 0,
+            'unbilled_billing' => 0, 'estimated_billing' => 0,
+            // The split of the two estimates: NULL for a month whose rows cannot tell them apart (never a guess).
+            'estimate_no_meter_count' => $f['estimate_no_meter'] === null ? null : 0,
+            'estimate_no_meter_billing' => $f['estimate_no_meter'] === null ? null : 0,
+            'estimate_system_count' => $f['estimate_system'] === null ? null : 0,
+            'estimate_system_billing' => $f['estimate_system'] === null ? null : 0,
         ];
 
         $balance = $f['balance_due'];
@@ -812,6 +832,16 @@ class BillingUploadService
         $bucket['estimated_faulty_count'] += $f['estimated'] && $f['faulty'] ? 1 : 0;
         $bucket['faulty_or_no_meter_count'] += $f['faulty'] ? 1 : 0;
         $bucket['disconnected_count'] += $f['is_disconnected'] ? 1 : 0;
+        // "Billed this month" of the billing-quality rows (Trends): the Month Total of those accounts.
+        $bucket['unbilled_billing'] += $f['unbilled'] ? $f['month_total'] : 0;
+        $bucket['estimated_billing'] += $f['estimated'] ? $f['month_total'] : 0;
+
+        foreach (['estimate_no_meter', 'estimate_system'] as $kind) {
+            if ($f[$kind] !== null && $bucket[$kind.'_count'] !== null) {
+                $bucket[$kind.'_count'] += $f[$kind] ? 1 : 0;
+                $bucket[$kind.'_billing'] += $f[$kind] ? $f['month_total'] : 0;
+            }
+        }
     }
 
     /** The figures of a preview row, in total and per group (accounts, volume, billing, paid, collection = Total Payments). */
@@ -881,6 +911,7 @@ class BillingUploadService
                 'blocker_count' => $s->blockerCount,
                 'warning_count' => count($s->warnings),
                 'collection_partial' => $s->paymentsPartial,
+                'estimates_split' => $s->estimatesSplit,
                 'checks' => json_encode(['blockers' => $s->blockers, 'warnings' => array_slice($s->warnings, 0, self::MAX_LISTED)]),
                 'preview' => json_encode($preview),
                 'progress_note' => $blocked
@@ -892,7 +923,11 @@ class BillingUploadService
         });
     }
 
-    /** The preview: per district and in total, all customers and each group, plus the unmapped categories. */
+    /**
+     * The preview: per district and in total, every row of the file (its reconciliation), each counted group, the counted
+     * customers together (`counted` = Private + Government), and the categories of the file that are not counted (code, name,
+     * customers; never an amount).
+     */
     protected function previewOf(object $s): array
     {
         $districts = [];
@@ -900,20 +935,63 @@ class BillingUploadService
 
         foreach ($s->preview as $row) {
             $row['routes'] = count($row['routes']);
+            $row['counted'] = self::countedPreview($row);
             $districts[] = $row;
             $totals['routes'] += $row['routes'];
             $this->addPreviewTotals($totals, $row);
         }
 
         usort($districts, fn ($a, $b) => strcmp($a['name'], $b['name']));
+        $totals['counted'] = self::countedPreview($totals);
 
-        $unmapped = [];
+        return ['districts' => $districts, 'totals' => $totals, 'not_counted' => self::notCountedList($s->notCountedCategories)];
+    }
 
-        foreach ($s->unmappedCategories as $code => $count) {
-            $unmapped[] = ['code' => (string) $code, 'label' => CategoryGroups::label((string) $code), 'accounts' => $count];
+    /** Private + Government of a preview row. */
+    protected static function countedPreview(array $row): array
+    {
+        $out = ['accounts' => 0, 'volume' => '0.000', 'billing' => 0, 'paid' => 0, 'collection' => 0];
+
+        foreach (CategoryGroups::countedSegments() as $segment) {
+            $cell = $row['segments'][$segment] ?? null;
+
+            if ($cell === null) {
+                continue;
+            }
+
+            foreach (['accounts', 'billing', 'paid', 'collection'] as $key) {
+                $out[$key] += $cell[$key];
+            }
+
+            $out['volume'] = bcadd($out['volume'], $cell['volume'], 3);
         }
 
-        return ['districts' => $districts, 'totals' => $totals, 'unmapped' => $unmapped];
+        return $out;
+    }
+
+    /**
+     * @param  array<string, int>  $counts  category code => customers
+     * @return list<array{code: string, label: string, mapped: bool, accounts: int}>
+     */
+    public static function notCountedList(array $counts): array
+    {
+        ksort($counts, SORT_STRING);
+
+        return array_values(array_map(fn ($code, $count) => [
+            'code' => (string) $code,
+            'label' => CategoryGroups::label((string) $code),
+            'mapped' => CategoryGroups::isMapped((string) $code),
+            'accounts' => (int) $count,
+        ], array_keys($counts), $counts));
+    }
+
+    /** The one sentence the uploader is shown: which category codes of the file are not counted, with their customers. */
+    public static function notCountedSentence(array $list): string
+    {
+        return 'These service categories in the file are not counted, so they are left out of every figure (they still count in the file\'s own totals): '
+            .implode(', ', array_map(fn (array $row) => ($row['code'] === '' ? 'blank category' : $row['label']).($row['mapped'] ? '' : ', not in the category groups')
+                .' ('.number_format($row['accounts']).' '.($row['accounts'] === 1 ? 'customer' : 'customers').')', $list))
+            .'. If one of them should be Private or Government, the system administrator can move it under Commercial > Category groups.';
     }
 
     protected function addPreviewTotals(array &$totals, array $row): void
@@ -1022,6 +1100,7 @@ class BillingUploadService
                 }
 
                 $s = $this->factState();
+                $s->estimatesSplit = (bool) $locked->estimates_split;
                 $customers = 0;
                 $paid = 0;
                 $partial = false;
@@ -1057,6 +1136,10 @@ class BillingUploadService
 
                             if (! CategoryGroups::isMapped($category)) {
                                 $s->unmappedCategories[$category] = ($s->unmappedCategories[$category] ?? 0) + 1;
+                            }
+
+                            if (! CategoryGroups::isCounted($customer['segment'])) {
+                                $s->notCountedCategories[$category] = ($s->notCountedCategories[$category] ?? 0) + 1;
                             }
 
                             $partial = $partial || $customer['prev_month_payment'] === null || $customer['offset_payment'] === null;
@@ -1135,6 +1218,12 @@ class BillingUploadService
             public array $preview = [];
 
             public array $unmappedCategories = [];
+
+            /** @var array<string, int> category code => customers, for every row whose category is not counted */
+            public array $notCountedCategories = [];
+
+            /** Rows stored before 1 Dec 2026 hold ESTIMATED for both estimates: their split stays blank (NULL), never guessed. */
+            public bool $estimatesSplit = false;
         };
     }
 

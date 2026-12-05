@@ -13,13 +13,16 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * The ONLY place that maps a service category to its group, and the only reader of `com_category_groups`
- * (docs/23-module-commercial.md section 1). The groups are those of the company's "Revenue Summary Report By Category - With
- * Grouping": PRIVATE, MDAs and OTHERS; "All" is never stored, it is the sum of the three.
+ * (docs/23-module-commercial.md section 1). The module is between PRIVATE and Government (MDAs) ONLY (countedSegments()).
+ * "All" is never stored: it is Private + Government, the same as the Total used by targets.
  *
- *  - A code that is not in the table, or a blank category, is Others, shown as "Unknown", and is counted as UNMAPPED (the
- *    upload preview warns, the Overview tells the people who may edit the mapping).
- *  - A code in the table that nobody has assigned yet (`confirmed` false) sits in Others without any warning.
- *  - Never hard-code a category code or a list of codes anywhere else: ask segmentOf(), codesOf() or applyToCustomers().
+ *  - The stored group `others` means "Not counted": a category mapped there, a code that is not in the table and a blank
+ *    category are kept in the data (and in the file's reconciliation) but excluded from EVERY read: facts through
+ *    Vocabulary::applySegment(), customer rows through applyCounted() / applyToCustomers() (CommercialScope::customers()
+ *    applies it to every customer read). Never write a list of groups or codes anywhere else.
+ *  - A code that is not in the table (or blank) is "Unknown" and UNMAPPED: the upload preview names it to the uploader with its
+ *    customer count (never an amount), and the Overview tells the people who may edit the mapping.
+ *  - A code moved from Not counted to Private or Government takes effect through `commercial:rebuild-facts` (queued here).
  *  - Only super_admin edits the mapping (save()). Every change is audited (codes and group names only), bumps the books version
  *    of every region and queues a rebuild of the facts of every live upload. Nothing is deleted, only regrouped.
  *
@@ -33,8 +36,13 @@ class CategoryGroups
 
     public const OTHERS = 'others';
 
-    /** The stored groups, in the company report's order. */
-    public const GROUPS = [self::PRIVATE => 'Private', self::MDA => 'MDAs', self::OTHERS => 'Others'];
+    /** The stored groups, in the company report's order. `others` is shown as "Not counted" and is never read. */
+    public const GROUPS = [self::PRIVATE => 'Private', self::MDA => 'MDAs', self::OTHERS => self::NOT_COUNTED];
+
+    public const NOT_COUNTED = 'Not counted';
+
+    /** The groups the module counts, in order. Everything else (Not counted, unmapped, blank) is left out of every read. */
+    public const COUNTED = [self::PRIVATE, self::MDA];
 
     public const UNKNOWN = 'Unknown';
 
@@ -71,7 +79,18 @@ class CategoryGroups
         return preg_match('/^\d+(\.0+)?$/', $text) ? (string) (int) $text : strtoupper($text);
     }
 
-    /** private | mda | others. A code not in the table (or blank) is Others. */
+    /** @return list<string> the groups every figure is built from: Private and Government (MDAs). */
+    public static function countedSegments(): array
+    {
+        return self::COUNTED;
+    }
+
+    public static function isCounted(string $segment): bool
+    {
+        return in_array($segment, self::COUNTED, true);
+    }
+
+    /** private | mda | others ("Not counted"). A code not in the table (or blank) is Not counted. */
     public static function segmentOf(mixed $category): string
     {
         return self::map()[self::normalise($category)]['segment'] ?? self::OTHERS;
@@ -102,15 +121,14 @@ class CategoryGroups
         return self::GROUPS[$segment] ?? self::GROUPS[self::OTHERS];
     }
 
-    /** @return list<string> the codes of a group in the table (Others also holds every unmapped code, see applyToCustomers()) */
+    /** @return list<string> the codes of a group in the table */
     public static function codesOf(string $segment): array
     {
         return array_values(array_map(fn (array $row) => $row['code'], array_filter(self::map(), fn (array $row) => $row['segment'] === $segment)));
     }
 
     /**
-     * The categories of a group, for the "What is in Private?" note (name and code, in the report's order). Others ends with a
-     * line for every code that is not in the table.
+     * The categories of a group, for the "What is in Private?" note (name and code, in the report's order).
      *
      * @return list<array{code: string, name: string, confirmed: bool}>
      */
@@ -124,16 +142,20 @@ class CategoryGroups
 
     /**
      * Narrows a query on customer rows to a group, by a sub-query on com_category_groups (never a copied list): Private and
-     * MDAs are the codes of the table in that group; Others is every other category, unmapped and blank included. "all" leaves
-     * the query as it is.
+     * MDAs are the codes of the table in that group; anything else ("all") is the counted groups together. A Not counted,
+     * unmapped or blank category never comes back.
      */
     public static function applyToCustomers(EloquentBuilder|QueryBuilder $query, string $segment, string $column = 'com_customer_months.service_category'): EloquentBuilder|QueryBuilder
     {
-        return match ($segment) {
-            self::PRIVATE, self::MDA => $query->whereIn($column, DB::table('com_category_groups')->where('segment', $segment)->select('code')),
-            self::OTHERS => $query->whereNotIn($column, DB::table('com_category_groups')->whereIn('segment', [self::PRIVATE, self::MDA])->select('code')),
-            default => $query,
-        };
+        return self::isCounted($segment)
+            ? $query->whereIn($column, DB::table('com_category_groups')->where('segment', $segment)->select('code'))
+            : self::applyCounted($query, $column);
+    }
+
+    /** Keeps only customer rows of a counted category (Private or Government): the one filter every customer read goes through. */
+    public static function applyCounted(EloquentBuilder|QueryBuilder $query, string $column = 'com_customer_months.service_category'): EloquentBuilder|QueryBuilder
+    {
+        return $query->whereIn($column, DB::table('com_category_groups')->whereIn('segment', self::COUNTED)->select('code'));
     }
 
     /**
@@ -204,7 +226,7 @@ class CategoryGroups
             }
 
             if (! array_key_exists($segment, self::GROUPS)) {
-                $errors['rows.'.$code.'.segment'] = 'Choose Private, MDAs or Others for category '.$code.'.';
+                $errors['rows.'.$code.'.segment'] = 'Choose Private, MDAs or Not counted for category '.$code.'.';
             }
 
             $clean[$code] = ['name' => $name, 'segment' => $segment, 'confirmed' => (bool) ($row['confirmed'] ?? false)];

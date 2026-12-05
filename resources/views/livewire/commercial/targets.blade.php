@@ -190,7 +190,7 @@
             <div class="p-4 flex flex-wrap items-center justify-between gap-3">
                 <div class="cell-muted">
                     <p>Collection is filled from Billing as you type (the targets are usually the same). Change it if the collection target is different: from then on it is left as you typed it.</p>
-                    <p>Total = Private + Government (MDAs); it is worked out, never typed, and blank unless both are set. Others has no targets.</p>
+                    <p>Total = Private + Government (MDAs); it is worked out, never typed, and blank unless both are set.</p>
                     <p>The region total is the sum of the districts and is shown only when every district has a target (saved values). A year without a target never borrows last year's.</p>
                 </div>
                 @if ($editable && $districts->isNotEmpty())

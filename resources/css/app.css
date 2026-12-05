@@ -7824,6 +7824,11 @@ tr.com-report-total > * {
 .com-arrow.is-down { color: var(--color-danger-ink); }
 .com-arrow.is-flat { color: var(--color-ink-3); }
 
+/* Commercial > Trends: the arrow sits after its value; an info mark carries the definition of a row (title + aria-label). */
+.com-trend-arrow { margin-left: 2px; vertical-align: middle; }
+.com-info { display: inline-flex; vertical-align: middle; margin-left: 4px; color: var(--color-ink-3); cursor: help; }
+.com-info:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: 4px; }
+
 .com-tone-success { color: var(--color-success-ink); font-weight: 600; }
 .com-tone-warning { color: var(--color-warning-ink); font-weight: 600; }
 .com-tone-danger { color: var(--color-danger-ink); font-weight: 600; }

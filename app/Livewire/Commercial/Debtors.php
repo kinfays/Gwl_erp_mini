@@ -48,12 +48,16 @@ class Debtors extends Component
         $this->guard('commercial.view', 'commercial.view_customers');
 
         $this->district = $this->district ? $this->scope()->findDistrict($this->actor(), (int) $this->district)->id : null;
-        $this->list = array_key_exists($this->list, ArrearsAgeService::LISTS) ? $this->list : 'all';
+        $this->list = ArrearsAgeService::normaliseList($this->list);
     }
 
     public function updated(string $property): void
     {
         if (in_array($property, ['district', 'list', 'search', 'segment', 'month', 'regionId'], true)) {
+            if ($property === 'list') {
+                $this->list = ArrearsAgeService::normaliseList($this->list);
+            }
+
             if ($property === 'district' && $this->district) {
                 $this->district = $this->scope()->findDistrict($this->actor(), (int) $this->district)->id;
             }

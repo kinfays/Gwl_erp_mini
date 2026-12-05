@@ -321,27 +321,29 @@ class CommercialScope
         return ComUpload::query()->live()->whereIn('com_uploads.region_id', $this->districts($user)->select('districts.region_id'));
     }
 
-    /** @return Builder<ComRouteFact> route facts of live uploads, in the user's districts. */
+    /** @return Builder<ComRouteFact> route facts of live uploads, in the user's districts, counted groups only. */
     public function routeFacts(User $user): Builder
     {
-        return $this->ofLiveDistricts(ComRouteFact::query(), $user);
+        return Vocabulary::applySegment($this->ofLiveDistricts(ComRouteFact::query(), $user), Vocabulary::ALL, 'com_route_facts.segment');
     }
 
-    /** @return Builder<ComCategoryFact> */
+    /** @return Builder<ComCategoryFact> counted groups only */
     public function categoryFacts(User $user): Builder
     {
-        return $this->ofLiveDistricts(ComCategoryFact::query(), $user);
+        return Vocabulary::applySegment($this->ofLiveDistricts(ComCategoryFact::query(), $user), Vocabulary::ALL, 'com_category_facts.segment');
     }
 
-    /** @return Builder<ComMeterFact> */
+    /** @return Builder<ComMeterFact> counted groups only */
     public function meterFacts(User $user): Builder
     {
-        return $this->ofLiveDistricts(ComMeterFact::query(), $user);
+        return Vocabulary::applySegment($this->ofLiveDistricts(ComMeterFact::query(), $user), Vocabulary::ALL, 'com_meter_facts.segment');
     }
 
     /**
      * Customer rows of LIVE uploads, in the user's districts: the same reach as the district figures, plus
      * commercial.view_customers. A district user can never reach another district's customer, by id, account number or name.
+     * Only counted categories (Private, Government): a customer in a Not counted, unmapped or blank category is never read
+     * (CategoryGroups::applyCounted(), the one filter), so no list, count, search or account page shows one.
      *
      * @return Builder<ComCustomerMonth>
      */
@@ -353,7 +355,7 @@ class CommercialScope
             return $query->whereRaw('1 = 0');
         }
 
-        return $this->ofLiveDistricts($query, $user);
+        return CategoryGroups::applyCounted($this->ofLiveDistricts($query, $user));
     }
 
     /**

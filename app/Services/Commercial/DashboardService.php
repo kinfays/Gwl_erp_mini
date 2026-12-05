@@ -18,7 +18,7 @@ use Illuminate\Support\Facades\Cache;
  *  - Sales, Billing and Collection (= Total Payments) are the SUM of the uploaded months of the range.
  *  - Customers and Arrears (balances above zero; a credit is never netted) are snapshots: the To month's. Never added up.
  *  - The period's target = the monthly value x the uploaded months of the range, per year (CommercialKpiService::periodTarget());
- *    efficiency on Private, Government (MDAs) and the Total on All; never on Others; blank without a target.
+ *    efficiency on Private, Government (MDAs) and the Total on All (All = Private + Government); blank without a target.
  *  - Arrows compare with the same number of uploaded months just before From (flows, efficiency in points), and with the
  *    last uploaded month before From (customers, arrears). Without one: "No earlier period to compare with".
  *  - A month in the range with no upload is skipped and counted ("2 months in this period have not been uploaded").
@@ -224,7 +224,6 @@ class DashboardService
             'has_targets' => $hasTargets,
             'targets_set' => $periodKpis['targets_set'],
             'years' => $periodKpis['years'],
-            'efficiency_label' => $periodKpis['efficiency_label'],
             'collection_partial' => $periodKpis['collection_partial'],
             'previous_months' => $previous,
             'previous_label' => $previousLabel,
@@ -258,7 +257,7 @@ class DashboardService
 
     // ------------------------------------------------------------------ the parts
 
-    /** The eight cards (five on Others: no efficiency), in the screen's order. */
+    /** The eight cards, in the screen's order (the three efficiencies only when the view has targets). */
     protected function cards(array $total, ?array $now, ?array $before, array $p): array
     {
         $noEarlier = 'No earlier period to compare with';
@@ -280,7 +279,7 @@ class DashboardService
             $cards[] = ['key' => $key, 'label' => $label.' ('.CommercialKpiService::UNITS[$key].')', 'unit' => CommercialKpiService::UNITS[$key], 'format' => $key, 'value' => $values['actual'], 'change' => $values['change'], 'change_unit' => '%', 'up_is_good' => true, 'text' => $flowText($values['change']), 'icon' => self::ICONS[$key]];
         }
 
-        $cards[] = ['key' => 'arrears', 'label' => 'Arrears (GH¢)', 'unit' => 'GH¢', 'format' => 'billing', 'value' => $now['owed'] ?? null, 'change' => $owedChange, 'change_unit' => '%', 'up_is_good' => false, 'text' => $p['previous_snapshot'] === null || $owedChange === null ? $noEarlier : 'Owed at the end of '.Period::fromKey($p['to'])->format('F').', '.($owedChange > 0 ? 'up ' : ($owedChange < 0 ? 'down ' : 'no change ')).($owedChange == 0 ? '' : number_format(abs($owedChange), 1).'% ').'on '.Period::label(Period::fromKey($p['previous_snapshot'])), 'icon' => self::ICONS['arrears']];
+        $cards[] = ['key' => 'arrears', 'label' => Vocabulary::TOTAL_ARREARS.' (GH¢)', 'unit' => 'GH¢', 'format' => 'billing', 'value' => $now['owed'] ?? null, 'change' => $owedChange, 'change_unit' => '%', 'up_is_good' => false, 'text' => $p['previous_snapshot'] === null || $owedChange === null ? $noEarlier : Vocabulary::TOTAL_ARREARS.' at the end of '.Period::fromKey($p['to'])->format('F').', '.($owedChange > 0 ? 'up ' : ($owedChange < 0 ? 'down ' : 'no change ')).($owedChange == 0 ? '' : number_format(abs($owedChange), 1).'% ').'on '.Period::label(Period::fromKey($p['previous_snapshot'])), 'icon' => self::ICONS['arrears']];
 
         if ($p['has_targets']) {
             foreach (CommercialKpiService::KPIS as $key => $label) {
@@ -350,7 +349,7 @@ class DashboardService
         return $out;
     }
 
-    /** Billing for the period by customer group (always the three groups) and how much of each was collected. */
+    /** Billing for the period by customer group (the counted groups: Private and Government) and how much of each was collected. */
     protected function groups(int $regionId, array $ids, array $live): array
     {
         $uploads = $this->facts->liveMonths($regionId);
@@ -368,7 +367,7 @@ class DashboardService
         $all = CommercialKpiService::pick($sums, Vocabulary::ALL) ?? FactReader::empty();
         $rows = [];
 
-        foreach (array_keys(CategoryGroups::GROUPS) as $group) {
+        foreach (CategoryGroups::countedSegments() as $group) {
             $f = $sums[$group] ?? FactReader::empty();
             $rows[] = [
                 'segment' => $group,
@@ -391,13 +390,15 @@ class DashboardService
         $rows = [];
 
         foreach (ArrearsAgeService::BANDS as $key => $label) {
-            $rows[] = ['band' => $key, 'label' => $label, 'owed' => $total['bands'][$key] ?? 0, 'accounts' => $total['band_accounts'][$key] ?? 0];
+            $owed = $total['bands'][$key] ?? 0;
+            // `value_label`: the text drawn after the bar (screen and PDF), formatted here; the browser never formats a figure.
+            $rows[] = ['band' => $key, 'label' => $label, 'owed' => $owed, 'accounts' => $total['band_accounts'][$key] ?? 0, 'value_label' => self::owedLabel($owed)];
         }
 
         return [
             'rows' => $rows,
             'owed' => $total['owed'] ?? 0,
-            'caption' => $place.' at the end of '.Period::fromKey($to)->format('F Y').', GH¢ owed'.($total ? ', '.Money::cedis($total['owed'], 0).' in total' : ''),
+            'caption' => $place.' at the end of '.Period::fromKey($to)->format('F Y').', '.Vocabulary::TOTAL_ARREARS.' (GH¢)'.($total ? ', '.Money::cedis($total['owed'], 0).' in total' : ''),
         ];
     }
 
@@ -416,6 +417,7 @@ class DashboardService
                 'efficiency' => $values['efficiency'],
                 'tone' => $values['tone'],
                 'is_selected' => $selected !== null && $row['district_id'] === $selected,
+                'value_label' => self::efficiencyLabel($values['efficiency']),
             ];
         }
 
@@ -424,6 +426,18 @@ class DashboardService
 
         // The scale of the bars: at least 110% so the 100% line always shows, rounded up to the next 10.
         return ['rows' => $rows, 'axis_max' => (int) (ceil(max(110.0, $highest) / 10) * 10)];
+    }
+
+    /** The text after an arrears bar: the owed amount in GH¢ ("GH¢ 1.25M"). */
+    public static function owedLabel(?int $pesewas): string
+    {
+        return 'GH¢ '.Format::compact('billing', $pesewas ?? 0);
+    }
+
+    /** The text after an efficiency bar: "96.6%", or "No target" when the period has none. */
+    public static function efficiencyLabel(?float $efficiency): string
+    {
+        return $efficiency === null ? 'No target' : Format::percent($efficiency);
     }
 
     /**
@@ -591,7 +605,7 @@ class DashboardService
 
     /**
      * "Where districts stand": collection efficiency for the period, ONLY from RankingService::rankingPeers() (its pinned
-     * columns: name, actual, target, efficiency, rank, is_you). The group follows the switch (Total on All); none on Others.
+     * columns: name, actual, target, efficiency, rank, is_you). The group follows the switch (Total on All).
      */
     protected function ranking(User $user, int $regionId, string $from, string $to, string $segment): ?array
     {
@@ -612,9 +626,7 @@ class DashboardService
 
         if ($p['has_targets']) {
             $notes[] = 'Efficiency is the actual for the period against the period\'s target (the monthly target x the '.count($p['months']).' uploaded '.(count($p['months']) === 1 ? 'month' : 'months').'): green from 100%, amber from 85%, red below.'
-                .($p['efficiency_label'] ? ' On All it is the '.$p['efficiency_label'].'.' : '');
-        } else {
-            $notes[] = 'Others has no targets, so no efficiency: here you see the actual figures and the ratios.';
+                .($p['segment'] === Vocabulary::ALL ? ' All is Private + Government, against the Total target.' : '');
         }
 
         $notes[] = 'Sales, billing and collection add up the uploaded months of the period; customers and arrears are at the end of '.$p['to_label'].'. Collection is Total Payments.';

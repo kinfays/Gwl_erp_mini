@@ -27,7 +27,8 @@ use Illuminate\Support\Facades\DB;
  *  - A district's age = the balance-weighted average of (a) (accounts never paid are left out of the average and shown in
  *    their own band) and of (b), plus the owed amount in each band.
  *  - Stopped paying = paid something in the previous uploaded month and nothing this month. Disconnected and still owing =
- *    a disconnected account whose balance is above zero.
+ *    a disconnected account whose balance is above zero. Disconnected is the stored is_disconnected, from the one list
+ *    Vocabulary::DISCONNECTED_STATUSES (DISC or DISN), the same test Customer growth uses.
  */
 class ArrearsAgeService
 {
@@ -45,7 +46,31 @@ class ArrearsAgeService
         'top20' => 'Top 20 debtors',
         'stopped' => 'Stopped paying',
         'disconnected' => 'Disconnected and still owing',
+        'arrears_1' => '1 month in arrears',
+        'arrears_2' => '2 months in arrears',
+        'arrears_3' => '3 months in arrears',
+        'arrears_4_plus' => '4 months or more in arrears',
     ];
+
+    /** The months-in-arrears lists: key => [months, exact]. "4 or more" is the column's own top value. */
+    public const ARREARS_LISTS = [
+        'arrears_1' => [1, true],
+        'arrears_2' => [2, true],
+        'arrears_3' => [3, true],
+        'arrears_4_plus' => [4, false],
+    ];
+
+    /** An unknown list value falls back to everyone who owes. */
+    public static function normaliseList(?string $list): string
+    {
+        return is_string($list) && array_key_exists($list, self::LISTS) ? $list : 'all';
+    }
+
+    /** Uploaded months (this one included) a list needs before it can say anything; 0 = no condition. */
+    public static function monthsNeeded(string $list): int
+    {
+        return isset(self::ARREARS_LISTS[$list]) ? max(2, self::ARREARS_LISTS[$list][0]) : 0;
+    }
 
     public const SORTS = ['balance_due', 'account_no', 'account_name', 'route_code', 'month_total', 'last_pay_date'];
 
@@ -99,10 +124,14 @@ class ArrearsAgeService
      */
     public function debtors(User $user, string $month, string $segment, ?int $districtId, string $list, string $search, string $sort, string $dir, int $page, int $perPage = 25, int|string|null $region = null): array
     {
+        $list = self::normaliseList($list);
         $context = $this->context($user, $month, $region);
+        $needsMonths = $context['history_months'] < self::monthsNeeded($list);
         $query = $this->listQuery($user, $context, $segment, $districtId, $list, $search);
 
-        if ($list === 'top20') {
+        if ($needsMonths) {
+            $paginator = new LengthAwarePaginator([], 0, $perPage, 1);
+        } elseif ($list === 'top20') {
             $query->orderByDesc('com_customer_months.balance_due')->orderBy('com_customer_months.account_no');
             $items = $query->limit(20)->get();
             $paginator = new LengthAwarePaginator($items, $items->count(), max(20, $items->count()), 1);
@@ -117,13 +146,20 @@ class ArrearsAgeService
             'rows' => $this->describe($paginator->getCollection()->all(), $context),
             'upload_id' => $context['upload_id'],
             'history_months' => $context['history_months'],
+            'needs_months' => $needsMonths && $context['upload_id'] !== null,
         ];
     }
 
     /** Every row of a list (for the Excel export, capped by the caller), described like the screen. */
     public function exportRows(User $user, string $month, string $segment, ?int $districtId, string $list, string $search, int $cap, int|string|null $region = null): array
     {
+        $list = self::normaliseList($list);
         $context = $this->context($user, $month, $region);
+
+        if ($context['history_months'] < self::monthsNeeded($list)) {
+            return ['count' => 0, 'rows' => []];
+        }
+
         $query = $this->listQuery($user, $context, $segment, $districtId, $list, $search)
             ->orderByDesc('com_customer_months.balance_due')->orderBy('com_customer_months.account_no');
         $count = $list === 'top20' ? min(20, (clone $query)->count()) : (clone $query)->count();
@@ -159,6 +195,7 @@ class ArrearsAgeService
                     ->where('prev.upload_id', (int) ($context['previous_upload_id'] ?? 0))
                     ->whereRaw(CommercialKpiService::totalPaymentsSql('prev').' > 0')),
             'disconnected' => $query->where('com_customer_months.is_disconnected', true)->where('com_customer_months.balance_due', '>', 0),
+            'arrears_1', 'arrears_2', 'arrears_3', 'arrears_4_plus' => $this->whereArrearsRun($query, $context, ...self::ARREARS_LISTS[$list]),
             default => $query->where('com_customer_months.balance_due', '>', 0),
         };
 
@@ -169,6 +206,39 @@ class ArrearsAgeService
             $query->where(fn ($q) => $q
                 ->whereRaw("com_customer_months.account_no LIKE ? ESCAPE '!'", [$like])
                 ->orWhereRaw("LOWER(com_customer_months.account_name) LIKE ? ESCAPE '!'", [mb_strtolower($like)]));
+        }
+
+        return $query;
+    }
+
+    /**
+     * The SQL twin of arrearsRun() for the months-in-arrears lists: this month's balance above zero, then the previous
+     * ($months - 1) uploaded months above zero too (an account missing from a month counts as not owing, as in arrearsRun());
+     * an exact list also needs the next earlier uploaded month, when there is one, NOT above zero. "4 or more" has no upper
+     * bound. A run that reaches the first uploaded month shows as "N or more" in the column and is listed under N.
+     * The history is the same live earlier uploads of the region that context() gives describe(), so screen, totals and export agree.
+     */
+    protected function whereArrearsRun(Builder $query, array $context, int $months, bool $exact): Builder
+    {
+        $earlier = $context['earlier_upload_ids'];
+
+        if (count($earlier) < $months - 1 || $context['history_months'] < 2) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $query->where('com_customer_months.balance_due', '>', 0);
+
+        $owing = fn (int $uploadId) => fn ($sub) => $sub->from('com_customer_months as prev')
+            ->whereColumn('prev.account_no', 'com_customer_months.account_no')
+            ->where('prev.upload_id', $uploadId)
+            ->where('prev.balance_due', '>', 0);
+
+        for ($i = 0; $i < $months - 1; $i++) {
+            $query->whereExists($owing($earlier[$i]));
+        }
+
+        if ($exact && isset($earlier[$months - 1])) {
+            $query->whereNotExists($owing($earlier[$months - 1]));
         }
 
         return $query;

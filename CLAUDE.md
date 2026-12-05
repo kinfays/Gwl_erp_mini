@@ -96,15 +96,21 @@ A **Commercial** module (behind `GWL_COMMERCIAL_MODULE_ENABLED`, default off; ro
 read-only `district_manager`; design and as-built notes: `docs/23-module-commercial.md`) is a monthly KPI analysis (Sales = `Consume` m3, Billing =
 `Month Total`, Collection = **Total Payments**: actual, target, efficiency; routes, rankings, debtors, customer growth, trends) built from the billing
 system's "Detailed Billing Report" that each regional office uploads, ONE month of ONE region per file. Things that are easy to get wrong:
-- **Customer groups are PRIVATE | MDAs | OTHERS** (the company's "Revenue Summary Report By Category - With Grouping"; "All" is never stored, it
-  is the sum of the three) and **`Services/Commercial/CategoryGroups` is the ONLY mapping** of a category to its group and the only reader of
-  `com_category_groups`. Never hard-code `611` or a code list anywhere else (tests excepted): use `segmentOf()`, `label()` and, for customer rows,
-  `applyToCustomers()` (a sub-query; customer rows store no group). An unmapped or blank code is Others, shown "Unknown", and a WARNING (preview,
-  super_admin notice), never a block; a code in the table with `confirmed` false (not yet assigned) sits in Others silently. Only super_admin edits
+- **The module is between PRIVATE and Government (MDAs) ONLY**: `CategoryGroups::countedSegments()` (= `private`, `mda`); the switch is
+  Private | Government (MDAs) | All, **All = Private + Government** (the same as the targets' Total; an old `?segment=others` becomes Private)
+  and **`Services/Commercial/CategoryGroups` is the ONLY mapping** of a category to its group and the only reader of `com_category_groups`.
+  The stored group `others` means **"Not counted"** (the mapping screen says "Not counted", never "Others"): a category mapped there, an
+  unmapped and a blank one are KEPT (data, facts, the file's reconciliation reads every row) but excluded from EVERY read: facts through
+  `Vocabulary::applySegment()` (All = `whereIn(segment, countedSegments())`), customer rows through `CategoryGroups::applyCounted()` (applied
+  by `CommercialScope::customers()`, so every customer read) / `applyToCustomers()`, split figures through `CommercialKpiService::pick()`.
+  Never write a list of groups or codes anywhere else, and never let a screen, count, chart, export, ranking, NRW figure, debtor list or
+  growth figure read a Not counted row; never call it "Others" (a test scans the Commercial services, screens and exports). The uploader is
+  told which codes of the file are not counted, customers only, never an amount (`BillingUploadService::notCountedSentence()`, a warning,
+  never a block). Never hard-code `611` or a code list (tests excepted): use `segmentOf()`, `label()`, `applyToCustomers()`. Only super_admin edits
   the mapping (`CategoryGroups::save()`: audited by code and group names only, nothing deleted, bumps every region's books, queues
   `RebuildCommercialFacts`). Facts carry `segment` (`private|mda|others`); `php artisan commercial:rebuild-facts` (`BillingUploadService::rebuildFacts()`,
   live uploads only, totals checked per upload, idempotent) rebuilds them from the customer rows: run it after `migrate` and it runs after every
-  mapping change. `Vocabulary::segment()` normalises the switch (an old `?segment=others` still works). The `mda` group is labelled "Government
+  mapping change (moving a category out of Not counted takes effect through it). `Vocabulary::segment()` normalises the switch. The `mda` group is labelled "Government
   (MDAs)" in the switch and "Government" in narrow headings (`Vocabulary::SEGMENTS` / `SHORT_LABELS`).
 - **Targets are ONE monthly value per district, group (`private` | `mda`), KPI and year** in `com_district_monthly_targets` (`monthly_m3`
   decimal(15,3) for sales, `monthly_pesewas` for money; unique `(district_id, segment, kpi, year)`; a blank is NO row, never 0). That value is the
@@ -113,21 +119,32 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
   404; districts re-read in the actor's scope with `lockForUpdate`; zero/negative refused; ONE audit row per save with region, year and the NUMBER
   of cells changed per group and KPI, never a value; bumps `CommercialBooksVersion`). Total = Private + Government only when BOTH exist (never a
   partial sum, never stored), year's target = value x 12, both in `CommercialKpiService` (`segmentTarget()`, `totalTarget()`, `yearTarget()`,
-  `missingTargets()`). **Others is never part of any efficiency**: Others has no target; the All view shows everyone's actuals but its efficiency
-  is the Total one ((Private + Government actual) / Total target, `measured` / `others_excluded` in the row). The old yearly `com_targets` was NOT
+  `missingTargets()`). The All efficiency is simply (Private + Government actual) / Total target (on All the actual and `measured` are the
+  same; there is no "Others left out" figure any more). The old yearly `com_targets` was NOT
   converted (Private + Government combined, cannot be split) and is NEVER read (a test scans `app/` and the views); a later cleanup drops it.
   Everyone with `commercial.view` reads the Targets screen (district users their own district); only the RCOM and super_admin get inputs.
 - **Collection = Total Payments = Paid This Month + Prev Month Payment + Offset Payment**, defined ONCE in `CommercialKpiService::totalPayments()`
   and its SQL twin `totalPaymentsSql()` (customer-row queries). Rows read before the parts were kept have NULL parts and the upload is
   `collection_partial` (said on screen and in exports) until the month is uploaded again; never guess the parts.
-- **Every definition is written once**: meter/bill statuses, the account status codes (disconnected = `DISC`/`DISN`/`DISO`) and the "none" dates
+- **Disconnected = `DISC` or `DISN` only**: `Vocabulary::DISCONNECTED_STATUSES`, the ONE list (`DISO`, `SUSP`, `VACN`... are not); the upload
+  stores `is_disconnected` from it and Customer growth and the Debtors' "disconnected and still owing" both read that flag. **Customer growth**
+  (`CustomerGrowthService` ONLY) is New / **Disconnected** / **Reconnected** from the status (connected last uploaded month -> disconnected now,
+  and back), never from an account being absent ("lost"/"returned" are gone); a new account is only new; plus the disconnected stock now and
+  what it owes; net = new + reconnected - disconnected; last month's accounts missing from the file are a quiet data check, never a disconnection.
+- **The two estimates**: bill status `ESTIMATED` = "Estimate (System Generated)", `ESTIMATE` = "Estimate (No meter or Faulty Meter)", both together
+  "billed on an estimate" (`Vocabulary::ESTIMATES` / `ESTIMATED_LABEL`, with the tooltips; the bill status decides, never the meter). Since 1 Dec
+  2026 they are stored apart and the facts carry `estimate_no_meter_*` / `estimate_system_*` (NULL = not split), `estimated_billing`,
+  `unbilled_billing`; a month read before (`com_uploads.estimates_split` false) cannot be split by a rebuild: its split stays blank until it is
+  uploaded again, never guessed. Trends' billing quality and meter health show "Billed this month" and its % of the group's billing (ONE total,
+  `TrendService::quality()`, null on a zero total); the arrows (`TrendService::arrow()`, steady within 2) sit AFTER the values.
+- **Every definition is written once**: meter/bill statuses, the account status codes and the "none" dates
   (1900-01-01, 2000-01-01) in `Services/Commercial/Vocabulary` (applied while the file is read and STORED: `meter_status`, `bill_status`, `is_disconnected`;
   never re-derived in a query or Blade); efficiency, month / year-to-date targets (value x months with a live upload; "of the year's target" =
   year to date / (value x 12)), the region target (sum, blank unless every district with figures that year has one, per group and for Total), the
   category breakdown and every ratio ONLY in `CommercialKpiService`; who owes and the age of arrears (also by category, the MDAs
-  view) ONLY in `ArrearsAgeService`; new / lost /
-  returned customers ONLY in `CustomerGrowthService`. **Efficiency exists on the Private and Government (MDAs) views and, as the Total, on All;
-  never on Others**; a year with no target has none (blank, never 0, never carried over). Arrears are balances above zero; a credit is never netted. Money is integer pesewas
+  view) ONLY in `ArrearsAgeService`; new / disconnected /
+  reconnected customers ONLY in `CustomerGrowthService`. **Efficiency exists on the Private and Government (MDAs) views and, as the Total, on
+  All**; a year with no target has none (blank, never 0, never carried over). Arrears are balances above zero; a credit is never netted. Money is integer pesewas
   (`Commercial\Money` is the one converter), volumes `decimal(15,3)` with bcmath (`Volume`/`Decimal`); a spreadsheet float is read back as text.
 - **Reach is decided only by `Services/Commercial/CommercialScope`, by where the person is BASED**: at a regional office (any holder of
   `commercial.view` there, RCOM, a regional-office officer) = every commercial district of the region; at a normal district = that district only,
@@ -172,12 +189,27 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
   arrears-age card exists only with `commercial.view_customers`. Each tab runs only its own queries. The PDF
   (`commercial.export` `report=dashboard`, pdf only) is drawn from the SAME payload (`CommercialExportService::dashboard()` holds
   the wording, `DashboardChartSvg` draws SVG, heat colours from `CommercialKpiService::RATIO_BANDS`), one audit row of ids,
-  period and counts.
+  period and counts. The doughnut has two groups (Private, Government). **Value labels on bars**: `x-ui.chart` `value-labels` (one ready-made
+  string per bar, from the payload's `value_label`, `DashboardService::owedLabel()` / `efficiencyLabel()`) drawn by the `gwlValueLabels`
+  plugin in `resources/js/charts.js` (bar / hbar, and a doughnut's slices; JS never calculates or formats a figure); the PDF prints the same strings.
+- **"Total Arrears"** is the label of every TOTAL of balances above zero (`Vocabulary::TOTAL_ARREARS`, with the info tooltips
+  `TOTAL_ARREARS_INFO` / `CLOSING_BALANCE_INFO` printed by `partials/info-tip`); a count of such accounts is "accounts in arrears".
+  Only a per-account column keeps "Owed (GH¢)" (Debtors and Customer growth lists); internal keys (`owed`...) are unchanged. A test
+  scans the views and export services for a stray "Owed".
+- **Breakdown tab** (Overview `?tab=breakdown`; docs/23 section 15): one month, the switch and the Dashboard's District select (404
+  outside), needs `commercial.view` AND `commercial.view_customers` (no tab link / 403 otherwise). **Only
+  `Services/Commercial/BreakdownService` works out its four tables** (account status with "Other / blank status" last, bill
+  status with Other, consumption bands `BANDS` (lower edge excluded, upper included, one SQL CASE from the constant), top 10
+  routes by Total Arrears from the route facts via `FactReader::routeFiguresIn()`, district + code); customer rows only through
+  `CommercialScope::customers()` + `applyToCustomers()`, cached by reach, region, month, group, district and books version;
+  shares by largest remainder (`shares()`, add up to 100.0, null on a zero whole). Exports are `report=balances` (`report=breakdown`
+  is the category export): Excel through `TitledReportExport`, PDF `exports.commercial-balances-pdf` with `DashboardChartSvg`
+  (`columns()` added), `commercial.export` AND `view_customers`, one audit row of ids and per-table row counts.
 - **NRW (non-revenue water, indicative; docs/23 section 13) is worked out ONLY in `Services/Commercial/NrwService`** (the NRW
   screen, chart, ranking, Overview lines, both exports and the Distribution view all call it; no SQL twin, nothing in Blade or
   Livewire). Supplied comes ONLY through `Services/Distribution/SupplyReader` (the SIV `volume_supplied` Distribution stored;
   Commercial never queries SIV tables nor recomputes Final - Initial); billed is the facts' Sales of the **All segment (Private +
-  MDAs + Others), never Private only**; the two sides are **joined by `district_id`, never by name**; one status per
+  Government (MDAs); a Not counted category never), never Private only**; the two sides are **joined by `district_id`, never by name**; one status per
   district-month in the order `no_supply`, `no_billing`, `supply_not_positive`, `reading_gap` (`GAP_TOLERANCE`, the one
   tolerance), `ok`; only `ok` is ranked and in a region total; a negative NRW is kept and flagged, never clipped; **no NRW
   target**. Money (`billed_rate`, `value_lost`, pesewas) needs `commercial.view` on top of `commercial.view_nrw`, and is never in

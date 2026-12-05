@@ -34,7 +34,7 @@
                                 <tr>
                                     <th scope="col">District</th>
                                     @foreach ($columns as $segment => $label)
-                                        <th scope="col" class="num" @if ($segment === 'all') title="Private + Government (Others not included)" @endif>{{ $label }}</th>
+                                        <th scope="col" class="num" @if ($segment === 'all') title="Private + Government" @endif>{{ $label }}</th>
                                     @endforeach
                                 </tr>
                             </x-slot:head>
@@ -96,13 +96,18 @@
             </x-ui.card>
 
             <p class="cell-muted dash-row">
-                Total is always Private + Government (MDAs); Others is not included in it and has no targets. The target of a month is the district's one monthly value for the year.
+                Total is always Private + Government (MDAs). The target of a month is the district's one monthly value for the year.
                 The region total target is the sum of its districts' and is shown only when every district with figures this year has one.
                 The collection ratio is collection ÷ billing × 100: above 100% means more money came in than was billed this month (old debts paid).
             </p>
 
             @if ($breakdown)
-                @include('livewire.commercial.partials.category-breakdown', ['breakdown' => $breakdown, 'scopeLabel' => trim(($context['region_name'] ?? '').', '.$monthLabel, ', ')])
+                @include('livewire.commercial.partials.category-breakdown', [
+                    'breakdown' => $breakdown,
+                    'scopeLabel' => trim(($breakdownDistrict ? $breakdownDistrict->district_name : 'All districts of '.($context['region_name'] ?? 'the region')).', '.$monthLabel, ', '),
+                    'districtChoices' => $breakdownChoices,
+                    'exportParams' => $canExport ? array_filter(['report' => 'breakdown', 'month' => $context['month'], 'district' => $district, 'region' => $picksRegion ? $regionId : null]) : [],
+                ])
             @endif
         @endif
     @endif

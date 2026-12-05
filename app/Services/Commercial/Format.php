@@ -64,6 +64,26 @@ class Format
         };
     }
 
+    /**
+     * A money label printed on a bar (the Breakdown tab's charts, screen and PDF): "GH¢ 12.3M", "GH¢ 450.2K", "GH¢ 812", one
+     * decimal for millions and thousands (the "GHS millions" reading of the billing reports). Display only; "-" for no figure.
+     */
+    public static function money1(?int $pesewas): string
+    {
+        if ($pesewas === null) {
+            return '-';
+        }
+
+        $plain = bcdiv((string) $pesewas, '100', 2);
+        $size = ltrim($plain, '-');
+
+        return 'GH¢ '.match (true) {
+            bccomp($size, '1000000', 2) >= 0 => Decimal::format(bcdiv($plain, '1000000', 6), 1).'M',
+            bccomp($size, '1000', 2) >= 0 => Decimal::format(bcdiv($plain, '1000', 6), 1).'K',
+            default => Decimal::format($plain, 0),
+        };
+    }
+
     public static function count(?int $value): string
     {
         return $value === null ? '-' : number_format($value);

@@ -45,19 +45,17 @@ class CommercialKpiTest extends CommercialTestCase
         $this->assertNull($this->row($private, $this->sowutuom->id)['kpis']['billing']['efficiency'], 'no target, no efficiency (blank, not 0)');
         $this->assertFalse($this->row($private, $this->darkuman->id)['has_figures'], 'a district not in the file has no figures');
 
-        $others = $this->kpi()->overview($rcom, '2026-07', 'others');
-        $this->assertFalse($others['has_targets'], 'Others has no targets and no efficiency');
-        $this->assertSame(10800, $this->row($others, $this->amasaman->id)['kpis']['billing']['actual']);
-        $this->assertNull($this->row($others, $this->amasaman->id)['kpis']['billing']['efficiency']);
-        $this->assertNull($this->row($others, $this->amasaman->id)['kpis']['billing']['target']);
+        $old = $this->kpi()->overview($rcom, '2026-07', 'others');
+        $this->assertSame('private', $old['segment'], 'an old ?segment=others is Private');
 
         $all = $this->kpi()->overview($rcom, '2026-07', 'all');
         $this->assertTrue($all['has_targets'], 'All shows the Total (Private + Government) efficiency');
-        $this->assertSame(32400, $this->row($all, $this->amasaman->id)['kpis']['billing']['actual']);
+        $this->assertSame(21600, $this->row($all, $this->amasaman->id)['kpis']['billing']['actual'], 'All = Private + Government: the 651 fee (GH¢ 108) is not counted');
         $this->assertNull($this->row($all, $this->amasaman->id)['kpis']['billing']['target'], 'no Government target, so no Total target');
         $this->assertSame(['mda'], $this->row($all, $this->amasaman->id)['kpis']['billing']['target_missing']);
         $this->assertNull($all['total']['kpis']['billing']['efficiency']);
-        $this->assertSame(32400 + 20800 + 10800, $all['total']['kpis']['billing']['actual']);
+        $this->assertSame(21600 + 20800 + 10800, $all['total']['kpis']['billing']['actual']);
+        $this->assertSame($private['total']['kpis']['billing']['actual'], $all['total']['kpis']['billing']['actual'], 'no Government customer this month, so All = Private');
     }
 
     public function test_year_to_date_last_month_and_the_region_target(): void
@@ -110,7 +108,8 @@ class CommercialKpiTest extends CommercialTestCase
             ->assertSee('Districts at a glance')
             ->assertSee('Amasaman District')
             ->set('segment', 'others')
-            ->assertDontSee('of target');
+            ->assertSet('segment', 'private')
+            ->assertDontSee('Others');
 
         Livewire::actingAs($rcom)->test(Districts::class)->assertSee('Region total')->assertSee('Odorkor');
 

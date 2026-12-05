@@ -24,7 +24,7 @@ class RankingService
     /** The groups a ranking can be on; the key is the request value, `all` is the Total (Private + Government). */
     public const GROUPS = [Vocabulary::PRIVATE => 'Private', Vocabulary::MDA => 'Government', Vocabulary::ALL => 'Total'];
 
-    /** A request value -> one of GROUPS (anything else, and Others, is Private). */
+    /** A request value -> one of GROUPS (anything else is Private). */
     public static function group(?string $value): string
     {
         $value = Vocabulary::segment($value);

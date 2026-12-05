@@ -17,7 +17,8 @@
     `color-map` ties a colour to a category label (e.g. leave statuses) so it never changes with rank.
     On a line chart a series may set `fill` (its own filled area) or `dashed` (a dashed reference line such as a monthly
     target); `reference` (['value' => 100, 'label' => '100%']) draws one line across the value axis (any bar or line chart);
-    `center-text` replaces a doughnut's summed total with a text worked out by the service.
+    `center-text` replaces a doughnut's summed total with a text worked out by the service; `value-labels` (bar, hbar, doughnut)
+    prints one ready-made string per label after each bar or inside each slice.
     `gaps` keeps a null value as a gap in the line (instead of 0), and `notes` (one text or null per label) says why: shown
     in the tooltip of that label and in the table (e.g. the NRW trend: a month whose status is not OK).
     Every chart has a "Table" toggle showing the same numbers as text.
@@ -44,6 +45,10 @@
     'colorMap' => null,
     'xLabel' => null,
     'emptyText' => 'No data for this period yet.',
+    // One ready-made text per label, drawn just after the end of each bar of the first series (bar / hbar), or in the middle
+    // of each slice (doughnut). The strings come formatted from the server; the browser only draws them. Room is reserved
+    // beside bars so nothing is clipped.
+    'valueLabels' => null,
     'gaps' => false,
     'notes' => null,
     'reference' => null,
@@ -86,11 +91,12 @@
         'colorMap' => $colorMap,
         'xLabel' => $xLabel,
         'notes' => is_array($notes) ? array_values(array_map(fn ($note) => $note === null || $note === '' ? null : (string) $note, $notes)) : null,
+        'valueLabels' => is_array($valueLabels) && in_array($type, ['bar', 'hbar', 'doughnut'], true) ? array_values(array_map(fn ($text) => $text === null ? '' : (string) $text, $valueLabels)) : null,
     ];
 @endphp
 
 <div
-    {{ $attributes->class(['ui-chart']) }}
+    {{ $attributes->class(['ui-chart', 'has-value-labels' => $config['valueLabels'] !== null]) }}
     x-data="chart(@js($config))"
     wire:ignore
 >

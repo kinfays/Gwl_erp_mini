@@ -50,19 +50,19 @@
             @if ($summary && $summary['total'])
                 @php $t = $summary['total']; @endphp
                 <div class="ui-stat-grid dash-row">
-                    <x-ui.stat-tile label="Owed (GH¢)" :value="$money($t['owed'])" icon="wallet" tone="danger" :meta="number_format($t['owing']).' customers owe'" />
+                    <x-ui.stat-tile label="Total Arrears (GH¢)" :value="$money($t['owed'])" icon="wallet" tone="danger" :meta="number_format($t['owing']).' accounts in arrears'" />
                     <x-ui.stat-tile label="Average time since last payment" :value="$t['avg_days'] === null ? '-' : number_format($t['avg_days']).' days'" icon="clock" meta="Weighted by what each customer owes" />
-                    <x-ui.stat-tile label="Months of bills owed" :value="$t['avg_months_owed'] === null ? '-' : number_format($t['avg_months_owed'], 1)" icon="file-text" meta="Owed / latest monthly bill, weighted" />
+                    <x-ui.stat-tile label="Months of bills owed" :value="$t['avg_months_owed'] === null ? '-' : number_format($t['avg_months_owed'], 1)" icon="file-text" meta="Balance owed / latest monthly bill, weighted" />
                     <x-ui.stat-tile label="Customers in credit (GH¢)" :value="$money($t['credit'])" icon="circle-check" tone="success" meta="Kept apart, never netted off" />
                 </div>
 
-                <x-ui.card title="Owed by age of the last payment" :padded="false" class="dash-row">
-                    <x-ui.table label="Owed amount by age band and district" :sticky="false">
+                <x-ui.card title="Total Arrears by age of the last payment" :padded="false" class="dash-row">
+                    <x-ui.table label="Total Arrears by age band and district" :sticky="false">
                         <x-slot:head>
                             <tr>
                                 <th scope="col">District</th>
                                 @foreach ($bands as $label) <th scope="col" class="num">{{ $label }}</th> @endforeach
-                                <th scope="col" class="num">Owed (GH¢)</th>
+                                <th scope="col" class="num">Total Arrears (GH¢) @include('livewire.commercial.partials.info-tip', ['text' => \App\Services\Commercial\Vocabulary::TOTAL_ARREARS_INFO])</th>
                                 <th scope="col" class="num">Average days</th>
                                 <th scope="col" class="num">Months of bills owed</th>
                             </tr>
@@ -85,7 +85,7 @@
                 <x-ui.card title="Government (MDAs): who owes, by category" :padded="false" class="dash-row">
                     <div class="p-4">
                         <p>
-                            <strong>{{ number_format($ct['no_payment_90']) }}</strong> MDA {{ $ct['no_payment_90'] === 1 ? 'account owes' : 'accounts owe' }} with no payment in the last 90 days (GH¢ {{ $money($ct['no_payment_90_owed']) }} of GH¢ {{ $money($ct['owed']) }} owed).
+                            <strong>{{ number_format($ct['no_payment_90']) }}</strong> MDA {{ $ct['no_payment_90'] === 1 ? 'account is' : 'accounts are' }} in arrears with no payment in the last 90 days (GH¢ {{ $money($ct['no_payment_90_owed']) }} of GH¢ {{ $money($ct['owed']) }} Total Arrears).
                             <button type="button" class="link" wire:click="$set('list', 'top20')">See the top 20 debtors</button>
                             or <a class="link" href="{{ route('commercial.trends', ['month' => $context['month'], 'segment' => 'mda']) }}">the MDAs' collection ratio month by month</a>.
                         </p>
@@ -94,8 +94,8 @@
                         <x-slot:head>
                             <tr>
                                 <th scope="col">Category</th>
-                                <th scope="col" class="num">Customers owing</th>
-                                <th scope="col" class="num">Owed (GH¢)</th>
+                                <th scope="col" class="num">Accounts in arrears</th>
+                                <th scope="col" class="num">Total Arrears (GH¢)</th>
                                 <th scope="col" class="num">No payment in 90 days</th>
                                 <th scope="col" class="num">Average days since payment</th>
                                 <th scope="col" class="num">Months of bills owed</th>
@@ -168,7 +168,11 @@
                             <td class="num">{{ $run['needs_history'] ? 'Needs more months' : ($run['at_least'] ? $run['months'].' or more' : $run['months']) }}</td>
                         </tr>
                     @empty
-                        <x-ui.empty-row :colspan="13" icon="search" title="Nobody in this list." />
+                        @if ($result['needs_months'])
+                            <x-ui.empty-row :colspan="13" icon="clock" title="Needs more uploaded months." />
+                        @else
+                            <x-ui.empty-row :colspan="13" icon="search" title="Nobody in this list." />
+                        @endif
                     @endforelse
                 </x-ui.table>
                 @if ($list !== 'top20')
@@ -178,7 +182,7 @@
 
             <x-ui.card title="How these figures are worked out" class="dash-row">
                 <ul class="list-disc pl-5 cell-muted">
-                    <li><strong>Owed</strong> is a balance above zero. A customer in credit (a negative balance) is shown apart and never taken off what others owe.</li>
+                    <li><strong>Total Arrears</strong> adds up the balances above zero. A customer in credit (a negative balance) is shown apart and never taken off what others owe, so Total Arrears can be higher than the closing balance. In the list, <strong>Owed</strong> is one account's balance owed.</li>
                     <li><strong>Days since last payment</strong> are counted to the end of {{ $monthLabel }}. A customer with no payment date has "never" paid.</li>
                     <li><strong>Months of bills owed</strong> = what the customer owes / their latest monthly bill (blank if never billed).</li>
                     <li><strong>Months in arrears</strong> = how many uploaded months in a row, up to this one, the balance has been above zero. It needs earlier months; "or more" means it goes back to the first uploaded month.</li>

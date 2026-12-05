@@ -5,6 +5,7 @@ namespace Tests\Feature\Commercial;
 use App\Livewire\Commercial\Overview;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\Commercial\ArrearsAgeService;
 use App\Services\Commercial\CommercialBooksVersion;
 use App\Services\Commercial\CommercialExportService;
 use App\Services\Commercial\CommercialKpiService;
@@ -14,6 +15,7 @@ use App\Services\Commercial\FactReader;
 use App\Services\Commercial\InsightService;
 use App\Services\Commercial\RankingService;
 use App\Services\Commercial\TargetService;
+use Illuminate\Support\Facades\Blade;
 use Livewire\Livewire;
 use Mockery;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -111,16 +113,18 @@ class CommercialDashboardTest extends CommercialTestCase
         $this->assertSame(108.0, $this->card($d, 'billing_efficiency')['value']);
     }
 
-    public function test_others_has_no_efficiency_and_a_year_without_a_target_has_none(): void
+    public function test_all_is_private_plus_government_and_a_year_without_a_target_has_none(): void
     {
         $rcom = $this->threeMonths();
 
-        $others = $this->build($rcom, '2026-05', '2026-07', 'others', $this->amasaman->id);
-        $this->assertSame(['customers', 'sales', 'billing', 'collection', 'arrears'], array_column($others['cards'], 'key'));
-        $this->assertFalse($others['has_targets']);
-        $this->assertNull($others['ranking'], 'Others has no ranking');
-        $this->assertArrayNotHasKey('district_efficiency', $others);
-        $this->assertSame(32400, $this->card($others, 'billing')['value'], 'one Others customer, GH¢ 108 x 3');
+        // An old ?segment=others link is Private; the Not counted 651 customer (GH¢ 108 a month) is in no card.
+        $old = $this->build($rcom, '2026-05', '2026-07', 'others', $this->amasaman->id);
+        $this->assertSame('private', $old['segment']);
+        $this->assertSame(['customers', 'sales', 'billing', 'collection', 'arrears', 'sales_efficiency', 'billing_efficiency', 'collection_efficiency'], array_column($old['cards'], 'key'));
+        $all = $this->build($rcom, '2026-05', '2026-07', 'all', $this->amasaman->id);
+        $this->assertSame(97200, $this->card($all, 'billing')['value'], 'All = Private + Government: 216 + 324 + 432, the 651 fee left out');
+        $this->assertSame($this->card($old, 'billing')['value'], $this->card($all, 'billing')['value'], 'Amasaman has no Government customer');
+        $this->assertSame(4, $this->card($all, 'customers')['value'], 'July\'s counted customers: the 651 fee is not one');
 
         $government = $this->build($rcom, '2026-05', '2026-07', 'mda', $this->amasaman->id);
         $this->assertNull($this->card($government, 'billing_efficiency')['value'], 'no Government target: blank, never 0');
@@ -220,8 +224,8 @@ class CommercialDashboardTest extends CommercialTestCase
 
         $all = $this->build($rcom, '2026-05', '2026-07', 'all');
         $groups = $all['groups'];
-        $this->assertSame(['private', 'mda', 'others'], array_column($groups['rows'], 'segment'));
-        $this->assertSame($this->card($all, 'billing')['value'], array_sum(array_column($groups['rows'], 'billing')), 'the three groups add up to All');
+        $this->assertSame(['private', 'mda'], array_column($groups['rows'], 'segment'), 'the doughnut has two groups');
+        $this->assertSame($this->card($all, 'billing')['value'], array_sum(array_column($groups['rows'], 'billing')), 'Private + Government add up to All');
         $this->assertSame($groups['billing'], $this->card($all, 'billing')['value']);
     }
 
@@ -483,14 +487,54 @@ class CommercialDashboardTest extends CommercialTestCase
         $this->assertStringContainsString('Collection ratio by month', $html);
         $this->assertStringContainsString(CommercialKpiService::RATIO_BANDS['low']['pdf'], $html);
 
-        $others = $exports->dashboard($this->build($rcom, '2026-05', '2026-07', 'others', $this->amasaman->id), now());
-        $this->assertCount(5, $others['cards']);
-        $this->assertNull($others['ranking']);
-        $this->assertStringNotContainsString('efficiency', strtolower(implode(' ', array_column($others['cards'], 'label'))));
+        // The values are printed on the bars of the PDF from the same strings as the screen (value_label).
+        $region = $this->build($rcom, '2026-05', '2026-07', 'private');
+        $pdf = $exports->dashboard($region, now());
+
+        $svg = fn (string $uri) => base64_decode(substr($uri, strpos($uri, ',') + 1));
+
+        foreach (array_column($region['arrears_ages']['rows'], 'value_label') as $text) {
+            $this->assertStringContainsString(htmlspecialchars($text, ENT_XML1), $svg($pdf['ages']['svg']), 'the PDF prints the value on every arrears bar');
+        }
+
+        foreach (array_column($region['district_efficiency']['rows'], 'value_label') as $text) {
+            $this->assertStringContainsString($text, $svg($pdf['efficiency']['svg']), 'and on every efficiency bar');
+        }
 
         $district = $exports->dashboard($this->build($this->officer('CO002', $this->amasaman), '2026-05', '2026-07'), now());
         $this->assertNull($district['efficiency'], 'no efficiency by district for a district user');
         $this->assertSame('Route summary', $district['summary']['title']);
+    }
+
+    public function test_the_bars_carry_their_value_label_and_the_chart_renders_it(): void
+    {
+        $rcom = $this->threeMonths();
+        $d = $this->build($rcom, '2026-05', '2026-07');
+
+        // One ready-made text per bar, formatted on the server.
+        $ages = $d['arrears_ages']['rows'];
+        $this->assertCount(count(ArrearsAgeService::BANDS), $ages);
+
+        foreach ($ages as $row) {
+            $this->assertSame(DashboardService::owedLabel($row['owed']), $row['value_label']);
+            $this->assertStringStartsWith('GH¢ ', $row['value_label']);
+        }
+
+        $efficiency = collect($d['district_efficiency']['rows'])->keyBy('district_id');
+        $this->assertSame('80.0%', $efficiency[$this->amasaman->id]['value_label'], 'GH¢ 600 collected of a GH¢ 750 target: the formatted efficiency');
+        $this->assertSame('No target', $efficiency[$this->sowutuom->id]['value_label'], 'no target: no bar, the text says so');
+
+        // The chart component hands the strings to the browser (bar and hbar only) and marks itself.
+        $html = Blade::render('<x-ui.chart type="hbar" label="Test" :labels="[\'A\', \'B\']" :series="[[\'label\' => \'X\', \'data\' => [1, 2]]]" :value-labels="[\'GH¢ 1\', \'50.0%\']" />');
+        $this->assertStringContainsString('has-value-labels', $html);
+        $this->assertStringContainsString('valueLabels', $html);
+        $this->assertStringContainsString('50.0%', $html);
+        $line = Blade::render('<x-ui.chart type="line" label="Test" :labels="[\'A\']" :series="[[\'label\' => \'X\', \'data\' => [1]]]" :value-labels="[\'ignored\']" />');
+        $this->assertStringNotContainsString('has-value-labels', $line, 'a line chart never draws value labels');
+        $this->assertStringNotContainsString('ignored', $line);
+
+        Livewire::actingAs($rcom)->withQueryParams(['tab' => 'dashboard', 'from' => '2026-05', 'to' => '2026-07'])->test(Overview::class)
+            ->assertSeeHtml('has-value-labels');
     }
 
     public function test_with_the_flag_off_the_dashboard_is_gone(): void

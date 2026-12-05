@@ -1,7 +1,10 @@
-{{-- Two tabs in the URL (?tab=): the Overview below, and the Dashboard (partials/dashboard, DashboardService's payload). --}}
+{{-- Three tabs in the URL (?tab=): the Overview below, the Dashboard (partials/dashboard, DashboardService's payload) and the
+     Breakdown (partials/breakdown, BreakdownService's payload). --}}
 <div>
 @if ($tab === 'dashboard')
     @include('livewire.commercial.partials.dashboard')
+@elseif ($tab === 'breakdown')
+    @include('livewire.commercial.partials.breakdown')
 @else
     @php
         $fmt = \App\Services\Commercial\Format::class;
@@ -25,7 +28,7 @@
 
         @if ($unmapped !== [])
             <x-ui.alert tone="info" role="status" class="dash-row" title="Categories not in a group">
-                {{ number_format(array_sum(array_column($unmapped, 'accounts'))) }} customers this month are in service categories that are not in the category groups, so they are counted under Others as Unknown:
+                {{ number_format(array_sum(array_column($unmapped, 'accounts'))) }} customers this month are in service categories that are not in the category groups, so they are not counted (Unknown):
                 {{ implode(', ', array_map(fn ($u) => ($u['code'] === '' ? 'blank' : $u['code']).' ('.number_format($u['accounts']).')', $unmapped)) }}.
                 <a class="link" href="{{ route('commercial.categories') }}">Place them in a group</a>.
             </x-ui.alert>
@@ -63,7 +66,7 @@
                                 <th scope="col" class="num">Billing (GH¢)</th>
                                 <th scope="col" class="num">Collection (GH¢)</th>
                                 @if ($overview['has_targets'])
-                                    <th scope="col" class="num" @if ($overview['efficiency_label']) title="{{ $overview['efficiency_label'] }}" @endif>{{ $overview['efficiency_label'] ? 'Total collection efficiency' : 'Collection efficiency' }}</th>
+                                    <th scope="col" class="num">Collection efficiency</th>
                                 @endif
                                 <th scope="col" class="num" title="Collection ÷ billing × 100">Collection ratio</th>
                             </tr>
@@ -107,7 +110,7 @@
             <p class="cell-muted">
                 @if ($overview['has_targets'])
                     Efficiency is the actual against the month's target (one monthly value for every month of the year): green from 100%, amber from 85%, red below.
-                    @if ($overview['efficiency_label']) On All it is the {{ $overview['efficiency_label'] }}. @endif
+                    @if ($segment === 'all') All is Private + Government, against the Total target. @endif
                 @endif
                 Arrows compare with {{ $overview['previous_month'] ? \App\Services\Commercial\Period::label(\App\Services\Commercial\Period::fromKey($overview['previous_month'])) : 'the month before, once it is uploaded' }}.
             </p>

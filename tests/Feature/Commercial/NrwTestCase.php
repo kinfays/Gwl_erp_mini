@@ -2,8 +2,8 @@
 
 namespace Tests\Feature\Commercial;
 
-use App\Models\DistSivReading;
 use App\Models\District;
+use App\Models\DistSivReading;
 use App\Models\User;
 use App\Services\Commercial\NrwService;
 use App\Services\Distribution\SivService;
@@ -17,7 +17,7 @@ use Tests\Support\Commercial\BillingWorkbook;
  * a Distribution Officer and helpers that record SIV through SivService.
  *
  * The billing month used by most tests (nrwMonth()), by hand:
- *  - Amasaman 4601: two Private customers (611) and one Others (651), 10 m3 and GH¢ 108 each: All = 30 m3 / GH¢ 324,
+ *  - Amasaman 4601: two Private customers (611) and one Government (620), 10 m3 and GH¢ 108 each: All = 30 m3 / GH¢ 324,
  *    Private only = 20 m3.
  *  - Darkuman (file name DARKUMAN/GBAWE): one MDA customer (620), 40 m3, GH¢ 408, bill ESTIMATED.
  *  - Sowutuom 4601: one Private customer, 20 m3, GH¢ 208.
@@ -62,7 +62,7 @@ abstract class NrwTestCase extends CommercialTestCase
             ->route('AMASAMAN', '4601', [
                 BillingWorkbook::customer('100000000001', ['bill_month' => $bill]),
                 BillingWorkbook::customer('100000000002', ['bill_month' => $bill]),
-                BillingWorkbook::customer('100000000003', ['service_category' => '651', 'account_name' => 'Others Ltd', 'bill_month' => $bill]),
+                BillingWorkbook::customer('100000000003', ['service_category' => '620', 'account_name' => 'Government Office', 'bill_month' => $bill]),
             ])
             ->route('DARKUMAN/GBAWE', '5101', [
                 BillingWorkbook::customer('400000000001', ['service_category' => '620', 'consume' => 40, 'water_charge' => 400, 'bill_status' => 'ESTIMATED', 'bill_month' => $bill]),

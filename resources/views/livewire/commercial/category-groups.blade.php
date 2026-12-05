@@ -1,5 +1,5 @@
 <div>
-    <x-ui.page-header title="Category groups" description="Which service categories are Private, MDAs or Others, as in the company's Revenue Summary Report By Category. Targets and efficiency apply to the whole Private group. A category that is not in this list is counted under Others as Unknown. Nothing is deleted: move a category to another group instead." />
+    <x-ui.page-header title="Category groups" description="Which service categories are Private or MDAs (Government), as in the company's Revenue Summary Report By Category, and which are Not counted. A Not counted category, and any category that is not in this list, is kept in the uploaded data but left out of every figure, list, chart and export. Moving a category into Private or MDAs takes effect when the figures are rebuilt (done for you after Save). Nothing is deleted: move a category to another group instead." />
 
     @if ($saved)
         <x-ui.alert tone="success" role="status" class="dash-row">{{ $saved }}</x-ui.alert>
@@ -38,7 +38,7 @@
                     </tr>
                 @endforeach
             </x-ui.table>
-            <div class="p-4"><p class="cell-muted">"Confirmed" means the Commercial team placed the category; an unconfirmed one sits in Others until someone does.</p></div>
+            <div class="p-4"><p class="cell-muted">"Confirmed" means the Commercial team placed the category; an unconfirmed one stays Not counted until someone places it.</p></div>
         </x-ui.card>
 
         <x-ui.card title="Add a category" class="dash-row">

@@ -40,7 +40,7 @@
         @endif
         @include('livewire.commercial.partials.targets-notice', ['payload' => ['has_targets' => $d['has_targets'], 'targets_set' => $d['targets_set'], 'year' => end($d['years']) ?: substr($d['to'], 0, 4)]])
 
-        {{-- 1. The cards: Customers, Sales, Billing, Collection, Arrears, then the three efficiencies (none on Others). --}}
+        {{-- 1. The cards: Customers, Sales, Billing, Collection, Arrears, then the three efficiencies. --}}
         <section class="com-dash-cards dash-row" aria-label="Headline figures for {{ $d['period_label'] }}">
             @foreach ($d['cards'] as $card)
                 @php
@@ -120,10 +120,11 @@
         @if (isset($d['arrears_ages']) || isset($d['district_efficiency']))
             <div @class(['grid gap-4 dash-row', 'lg:grid-cols-2' => isset($d['arrears_ages']) && isset($d['district_efficiency'])])>
                 @isset($d['arrears_ages'])
-                    <x-ui.card title="Arrears by days since last payment" :description="$d['arrears_ages']['caption']" wire:key="dash-ages-{{ $d['to'] }}-{{ $segment }}-{{ $d['district_id'] }}">
-                        <x-ui.chart type="hbar" :label="'Arrears by days since last payment, '.$d['to_label']" unit="GHS"
+                    <x-ui.card title="Total Arrears by days since last payment" :description="$d['arrears_ages']['caption']" wire:key="dash-ages-{{ $d['to'] }}-{{ $segment }}-{{ $d['district_id'] }}">
+                        <x-ui.chart type="hbar" :label="'Total Arrears by days since last payment, '.$d['to_label']" unit="GHS"
                             :labels="array_column($d['arrears_ages']['rows'], 'label')"
-                            :series="[['label' => 'Owed', 'data' => array_map(fn ($row) => \App\Services\Commercial\Money::cell($row['owed']), $d['arrears_ages']['rows'])]]" :height="240" />
+                            :series="[['label' => 'Total Arrears', 'data' => array_map(fn ($row) => \App\Services\Commercial\Money::cell($row['owed']), $d['arrears_ages']['rows'])]]"
+                            :value-labels="array_column($d['arrears_ages']['rows'], 'value_label')" :height="240" />
                     </x-ui.card>
                 @endisset
                 @isset($d['district_efficiency'])
@@ -131,7 +132,8 @@
                     <x-ui.card title="Collection efficiency by district" :description="'Every district of the region, '.$d['period_label'].'. Actual ÷ target for the period; the line is 100%.'" wire:key="dash-eff-{{ $d['from'] }}-{{ $d['to'] }}-{{ $segment }}-{{ $d['district_id'] }}">
                         <x-ui.chart type="hbar" :label="'Collection efficiency by district, '.$d['period_label']" unit="%" :min="0" :max="$eff['axis_max']" :reference="['value' => 100, 'label' => '100%']"
                             :labels="array_map(fn ($row) => $row['name'].($row['is_selected'] ? ' (selected)' : ''), $eff['rows'])"
-                            :series="[['label' => 'Collection efficiency', 'data' => array_column($eff['rows'], 'efficiency'), 'color' => 'series-2']]" :gaps="true" :height="max(160, 40 * count($eff['rows']) + 40)" />
+                            :series="[['label' => 'Collection efficiency', 'data' => array_column($eff['rows'], 'efficiency'), 'color' => 'series-2']]" :gaps="true"
+                            :value-labels="array_column($eff['rows'], 'value_label')" :height="max(160, 40 * count($eff['rows']) + 40)" />
                         @if (collect($eff['rows'])->contains(fn ($row) => $row['efficiency'] === null))
                             <p class="cell-muted mt-2">A district without a target for the period has no efficiency (shown as "-").</p>
                         @endif
@@ -178,7 +180,7 @@
         {{-- 7 and 8. Summary table; where districts stand (RankingService::rankingPeers() only). --}}
         @php $summary = $d['summary']; $ranking = $d['ranking']; @endphp
         <div @class(['grid gap-4 dash-row', 'lg:grid-cols-3' => $ranking])>
-            <x-ui.card :title="$summary['by'] === 'routes' ? 'Route summary' : 'District summary'" :description="$d['period_label'].'. '.($summary['has_efficiency'] ? 'Efficiency counts '.($segment === 'all' ? 'Private and Government only' : $d['segment_label']).'. ' : '').'Customers and arrears are as at the end of '.$d['to_label'].'.'" :padded="false" @class(['lg:col-span-2' => $ranking])>
+            <x-ui.card :title="$summary['by'] === 'routes' ? 'Route summary' : 'District summary'" :description="$d['period_label'].'. '.($summary['has_efficiency'] ? 'Efficiency counts '.($segment === 'all' ? 'Private and Government only' : $d['segment_label']).'. ' : '').'Customers and Total Arrears are as at the end of '.$d['to_label'].'.'" :padded="false" @class(['lg:col-span-2' => $ranking])>
                 <x-ui.table :label="($summary['by'] === 'routes' ? 'Route' : 'District').' summary, '.$d['period_label']" :sticky="false" dense pin-first>
                     <x-slot:head>
                         <tr>
@@ -192,7 +194,7 @@
                             @else
                                 <th scope="col" class="num" title="Collection ÷ billing">Collection ratio</th>
                             @endif
-                            <th scope="col" class="num">Arrears (GH¢)</th>
+                            <th scope="col" class="num">Total Arrears (GH¢) @include('livewire.commercial.partials.info-tip', ['text' => \App\Services\Commercial\Vocabulary::TOTAL_ARREARS_INFO])</th>
                         </tr>
                     </x-slot:head>
                     @foreach (array_merge($summary['rows'], [$summary['total'] + ['is_total' => true]]) as $row)

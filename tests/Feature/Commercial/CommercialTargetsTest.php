@@ -221,7 +221,7 @@ class CommercialTargetsTest extends CommercialTestCase
         $this->assertSame(50.0, $june['efficiency'], 'editing the value changes a month already uploaded');
     }
 
-    public function test_private_government_and_total_efficiency_and_others_never_counted(): void
+    public function test_private_government_and_total_efficiency_and_not_counted_never_counted(): void
     {
         $rcom = $this->rcom();
         $this->publishMonth($this->groupMonth());
@@ -233,28 +233,24 @@ class CommercialTargetsTest extends CommercialTestCase
         $mda = $this->row($this->kpi()->overview($rcom, '2026-07', 'mda'), $this->amasaman->id)['kpis'];
         $allView = $this->kpi()->overview($rcom, '2026-07', 'all');
         $all = $this->row($allView, $this->amasaman->id)['kpis'];
-        $others = $this->kpi()->overview($rcom, '2026-07', 'others');
 
         $this->assertSame(100.0, $private['billing']['efficiency']);
         $this->assertSame(50.0, $mda['billing']['efficiency'], 'GH¢ 108 against GH¢ 216');
         $this->assertSame(0.0, $mda['collection']['efficiency'], 'the MDA paid nothing');
 
-        $this->assertSame(32400, $all['billing']['actual'], 'All shows everything, Others included');
-        $this->assertSame(21600, $all['billing']['measured'], 'Private + Government');
+        $this->assertSame(21600, $all['billing']['actual'], 'All = Private + Government (the 651 fee is not counted)');
+        $this->assertSame($all['billing']['actual'], $all['billing']['measured'], 'so the actual is the measured actual');
         $this->assertSame(32400, $all['billing']['target'], 'Total target = 108 + 216');
-        $this->assertSame(66.7, $all['billing']['efficiency'], 'Total = (Private + Government actual) / Total target; Others never counts');
-        $this->assertSame(10800, $all['billing']['others_excluded'], 'the Others amount left out, for the tooltip');
-        $this->assertSame(2500, $all['collection']['others_excluded']);
+        $this->assertSame(66.7, $all['billing']['efficiency'], 'Total = (Private + Government actual) / Total target');
         $this->assertSame(66.7, $all['collection']['efficiency'], 'GH¢ 100 of GH¢ 150');
-        $this->assertSame('Total (Private + Government), Others not included', $allView['efficiency_label']);
-
-        $this->assertFalse($others['has_targets'], 'Others: no target, no efficiency');
-        $this->assertNull($this->row($others, $this->amasaman->id)['kpis']['billing']['efficiency']);
+        $this->assertArrayNotHasKey('others_excluded', $all['billing']);
+        $this->assertArrayNotHasKey('efficiency_label', $allView);
 
         Livewire::actingAs($rcom)->test(Overview::class)
             ->set('segment', 'all')
-            ->assertSee('Total (Private + Government), Others not included')
-            ->assertSee('GH¢ 108 of Others left out');
+            ->assertSee('Total target')
+            ->assertDontSee('Others not included')
+            ->assertDontSee('left out');
 
         // Without the Government value the Total is blank and says which is missing.
         $this->service()->save($rcom, $this->accraWest->id, 2026, [$this->amasaman->id => ['mda' => ['billing' => '']]]);
@@ -263,11 +259,9 @@ class CommercialTargetsTest extends CommercialTestCase
         $this->assertNull($all['billing']['efficiency']);
         $this->assertSame(['mda'], $all['billing']['target_missing']);
 
-        // No export prints a target or an efficiency for Others.
-        $export = app(CommercialExportService::class)->overview($rcom, '2026-07', 'others', null);
-        $this->assertStringNotContainsStringIgnoringCase('target', json_encode($export['tables'][0]['headings']));
-        $this->assertStringNotContainsStringIgnoringCase('efficiency', json_encode($export['tables'][0]['headings']));
-        $this->assertStringNotContainsString('Others', json_encode(array_map(fn ($t) => $t['headings'], array_slice($export['tables'], 1, 3))), 'the group tables are Private, Government and Total only');
+        // No export has an Others group: the group tables are Private, Government and Total only.
+        $export = app(CommercialExportService::class)->overview($rcom, '2026-07', 'all', null);
+        $this->assertStringNotContainsString('Others', json_encode($export));
         $this->assertStringContainsString('Government (MDAs) target a month', json_encode($export['tables'][1]['headings']));
     }
 

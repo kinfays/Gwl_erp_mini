@@ -13,11 +13,4 @@
         @endforeach
     </x-ui.select>
 @endif
-@if ($readsRegion && count($districtChoices) > 1)
-    <x-ui.select label="District" wire:model.live="district" id="dash-district">
-        <option value="">All districts</option>
-        @foreach ($districtChoices as $id => $name)
-            <option value="{{ $id }}">{{ $name }}</option>
-        @endforeach
-    </x-ui.select>
-@endif
+@include('livewire.commercial.partials.district-select')

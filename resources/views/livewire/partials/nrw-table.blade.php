@@ -27,7 +27,7 @@
             <th scope="col" class="num">NRW %</th>
             <th scope="col" class="num">Billed per 100 m3 supplied</th>
             @if ($estimated)
-                <th scope="col" class="num" title="Share of customers whose bill was estimated: a high share means the billed side is itself uncertain">Estimated bills</th>
+                <th scope="col" class="num" title="Share of customers billed on an estimate (either estimate): a high share means the billed side is itself uncertain">Billed on an estimate</th>
             @endif
             @if ($money)
                 <th scope="col" class="num">Billed rate (GH¢ per m3)</th>

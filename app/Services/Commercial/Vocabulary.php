@@ -10,11 +10,16 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * while it reads a file and stores the result (meter_status, bill_status, is_disconnected), so every query, screen,
  * count and export reads the stored values and never re-derives them.
  *
- *  - The customer groups (Private, MDAs, Others) are NOT defined here: CategoryGroups is the only place that maps a category to
- *    its group. This class only names the switch (Private | MDAs | Others | All, Private first and the default).
+ *  - The customer groups are NOT defined here: CategoryGroups is the only place that maps a category to its group and says which
+ *    groups count (countedSegments(): Private and Government (MDAs)). This class only names the switch (Private | Government
+ *    (MDAs) | All, Private first and the default; All = Private + Government) and narrows a fact query to it (applySegment()).
  *  - Meter status: W working, F faulty, N no meter, U (or blank / anything else) unknown.
- *  - Bill status: REGULAR, UNBILLED, and both ESTIMATE and ESTIMATED count as ESTIMATED.
- *  - Account status: the billing system's four-letter codes (ACCOUNT_STATUSES). Disconnected = DISC, DISN or DISO.
+ *  - Bill status: REGULAR, UNBILLED and the two estimates, kept apart (ESTIMATES): ESTIMATE = "Estimate (No meter or Faulty
+ *    Meter)", ESTIMATED = "Estimate (System Generated)". Together they are "billed on an estimate" (isEstimated()). The bill
+ *    status is the definition: the meter status never decides which estimate a bill is.
+ *  - Account status: the billing system's four-letter codes (ACCOUNT_STATUSES). Disconnected = DISC or DISN
+ *    (DISCONNECTED_STATUSES, the ONE list: the upload stores is_disconnected from it, and Customer growth and the Debtors'
+ *    "disconnected and still owing" both read that stored flag). DISO and every other status are not disconnected.
  *  - Dates 1900-01-01 and 2000-01-01 mean "none" (stored as NULL).
  *  - Billed: the month total is above zero. Owed (arrears): a balance above zero; a negative balance is a credit, never netted.
  */
@@ -28,24 +33,20 @@ class Vocabulary
 
     public const MDA = CategoryGroups::MDA;
 
-    public const OTHERS = CategoryGroups::OTHERS;
-
     public const ALL = 'all';
 
     /**
-     * The switch on every screen, Private first (the default). "All" is never stored: it is the sum of the three groups. The
-     * group whose key is `mda` is "Government (MDAs)" here and "Government" in narrow table headings (SHORT_LABELS).
+     * The switch on every screen, Private first (the default). "All" is never stored: it is Private + Government, the same as the
+     * Total used by targets. The group whose key is `mda` is "Government (MDAs)" here and "Government" in narrow table headings
+     * (SHORT_LABELS). An old `?segment=others` link (or anything else) quietly becomes Private.
      */
-    public const SEGMENTS = [self::PRIVATE => 'Private', self::MDA => 'Government (MDAs)', self::OTHERS => 'Others', self::ALL => 'All'];
+    public const SEGMENTS = [self::PRIVATE => 'Private', self::MDA => 'Government (MDAs)', self::ALL => 'All'];
 
-    /** Narrow table headings. "Total" is Private + Government (Others never counts towards a target). */
-    public const SHORT_LABELS = [self::PRIVATE => 'Private', self::MDA => 'Government', self::OTHERS => 'Others', self::ALL => 'Total'];
+    /** Narrow table headings. "Total" is Private + Government. */
+    public const SHORT_LABELS = [self::PRIVATE => 'Private', self::MDA => 'Government', self::ALL => 'Total'];
 
-    /** The label of the All view's efficiency: it is the Total (Private + Government) efficiency. */
-    public const TOTAL_EFFICIENCY_LABEL = 'Total (Private + Government), Others not included';
-
-    /** Old or loose spellings of the switch in a link (?segment=mdas, ?segment=MDA). An old Private link means the new Private group. */
-    public const SEGMENT_ALIASES = ['mdas' => self::MDA, 'other' => self::OTHERS];
+    /** Loose spellings of the switch in a link (?segment=mdas, ?segment=MDA). */
+    public const SEGMENT_ALIASES = ['mdas' => self::MDA];
 
     public const METER_WORKING = 'W';
 
@@ -66,7 +67,52 @@ class Vocabulary
 
     public const BILL_UNBILLED = 'UNBILLED';
 
+    /** "Estimate (System Generated)": a working meter the reader could not get to; billed from the average of past consumption. */
     public const BILL_ESTIMATED = 'ESTIMATED';
+
+    /** "Estimate (No meter or Faulty Meter)": no meter or a faulty one; billed on the number of people using water in the house. */
+    public const BILL_ESTIMATE = 'ESTIMATE';
+
+    /**
+     * The two estimates, each defined ONCE: the bill status value, its label and the explanation shown as an info tooltip.
+     * Keys are the stored bill status values.
+     */
+    public const ESTIMATES = [
+        self::BILL_ESTIMATED => [
+            'key' => 'estimate_system',
+            'label' => 'Estimate (System Generated)',
+            'info' => 'The customer has a working meter but the reader could not get to it. The bill is system generated from the average of the customer\'s previous consumption.',
+        ],
+        self::BILL_ESTIMATE => [
+            'key' => 'estimate_no_meter',
+            'label' => 'Estimate (No meter or Faulty Meter)',
+            'info' => 'The customer has no meter or a faulty meter. The bill is an estimate based on the number of people using water in the house.',
+        ],
+    ];
+
+    /** Both estimates together (the share used by NRW, "Things to look at" and the Dashboard). */
+    public const ESTIMATED_LABEL = 'Billed on an estimate';
+
+    /**
+     * The words of every bill status shown on its own (the Breakdown tab): Regular and Unbilled here, the two estimates from
+     * ESTIMATES (never retyped). Keys are the stored bill status values.
+     */
+    public const BILL_STATUS_LABELS = [
+        self::BILL_REGULAR => 'Regular',
+        self::BILL_ESTIMATED => self::ESTIMATES[self::BILL_ESTIMATED]['label'],
+        self::BILL_ESTIMATE => self::ESTIMATES[self::BILL_ESTIMATE]['label'],
+        self::BILL_UNBILLED => 'Unbilled',
+    ];
+
+    /**
+     * The label of the owed figure (the sum of balances above zero; FactReader `owed`, ArrearsAgeService `owed`) wherever a TOTAL
+     * is shown. A single account's balance owed keeps its plain words on the Debtors and Customer growth lists.
+     */
+    public const TOTAL_ARREARS = 'Total Arrears';
+
+    public const TOTAL_ARREARS_INFO = 'Sum of the customer balances above zero. Customer credits are not netted off, so this can be higher than the Closing Balance.';
+
+    public const CLOSING_BALANCE_INFO = 'Sum of every account\'s Balance Due in the Detailed Billing Report, credits included. The billing system\'s own category summary is built a different way and can differ.';
 
     public const SENTINEL_DATES = ['1900-01-01', '2000-01-01'];
 
@@ -85,10 +131,13 @@ class Vocabulary
         'VACN' => 'Vacant account',
     ];
 
-    /** The three disconnected statuses. */
-    public const DISCONNECTED_STATUSES = ['DISC', 'DISN', 'DISO'];
+    /**
+     * The disconnected statuses: the ONE list (the upload stores is_disconnected from it; Customer growth and the Debtors read
+     * that flag). DISO ("disconnected, other reasons"), SUSP, VACN, HOLD, NFLO, TRFR, CNTL and a blank status are not.
+     */
+    public const DISCONNECTED_STATUSES = ['DISC', 'DISN'];
 
-    /** A switch value from a link or the screen: private | mda | others | all (anything else is Private, the default). */
+    /** A switch value from a link or the screen: private | mda | all (anything else, an old `others` included, is Private). */
     public static function segment(?string $segment): string
     {
         $value = strtolower(trim((string) $segment));
@@ -97,22 +146,20 @@ class Vocabulary
         return array_key_exists($value, self::SEGMENTS) ? $value : self::PRIVATE;
     }
 
-    /**
-     * Whether a view has targets and efficiency: Private and Government (MDAs) have their own, All shows the Total (Private +
-     * Government) one; Others has none.
-     */
+    /** Whether a view has targets and efficiency: Private and Government (MDAs) their own, All the Total (Private + Government). */
     public static function hasTargets(string $segment): bool
     {
         return in_array($segment, [self::PRIVATE, self::MDA, self::ALL], true);
     }
 
     /**
-     * Narrows a FACT query to a group by its stored `segment` (written from CategoryGroups when the facts are built). Customer
-     * rows have no stored group: narrow them with CategoryGroups::applyToCustomers().
+     * Narrows a FACT query to a group by its stored `segment` (written from CategoryGroups when the facts are built): Private or
+     * Government their own rows, anything else (All) the counted groups together (CategoryGroups::countedSegments()). A Not
+     * counted fact is never read. Customer rows have no stored group: narrow them with CategoryGroups::applyToCustomers().
      */
     public static function applySegment(EloquentBuilder|QueryBuilder $query, string $segment, string $column = 'segment'): EloquentBuilder|QueryBuilder
     {
-        return $segment === self::ALL ? $query : $query->where($column, $segment);
+        return CategoryGroups::isCounted($segment) ? $query->where($column, $segment) : $query->whereIn($column, CategoryGroups::countedSegments());
     }
 
     public static function meterStatus(mixed $raw): string
@@ -128,12 +175,26 @@ class Vocabulary
 
         return match (true) {
             $text === '' => null,
-            in_array($text, ['ESTIMATE', 'ESTIMATED'], true) => self::BILL_ESTIMATED,
+            $text === self::BILL_ESTIMATE => self::BILL_ESTIMATE,
+            $text === self::BILL_ESTIMATED => self::BILL_ESTIMATED,
             default => mb_substr($text, 0, 20),
         };
     }
 
+    /** Billed on an estimate: either of the two estimates. */
     public static function isEstimated(?string $billStatus): bool
+    {
+        return $billStatus === self::BILL_ESTIMATED || $billStatus === self::BILL_ESTIMATE;
+    }
+
+    /** Estimate (No meter or Faulty Meter): bill status ESTIMATE. */
+    public static function isEstimateNoMeter(?string $billStatus): bool
+    {
+        return $billStatus === self::BILL_ESTIMATE;
+    }
+
+    /** Estimate (System Generated): bill status ESTIMATED. */
+    public static function isEstimateSystem(?string $billStatus): bool
     {
         return $billStatus === self::BILL_ESTIMATED;
     }
@@ -148,12 +209,10 @@ class Vocabulary
         return in_array($meterStatus, [self::METER_FAULTY, self::METER_NONE], true);
     }
 
-    /** DISC, DISN or DISO (a spelled-out "Disconnected..." counts too). */
+    /** The status is in DISCONNECTED_STATUSES (DISC or DISN), the one list. */
     public static function isDisconnected(?string $accountStatus): bool
     {
-        $code = strtoupper(trim((string) $accountStatus));
-
-        return in_array($code, self::DISCONNECTED_STATUSES, true) || str_starts_with($code, 'DISCON');
+        return in_array(strtoupper(trim((string) $accountStatus)), self::DISCONNECTED_STATUSES, true);
     }
 
     /** "ACTB" -> "Active, billing (ACTB)"; an unknown code is shown as it is; blank -> "-". */
@@ -184,7 +243,7 @@ class Vocabulary
         return self::SEGMENTS[$segment] ?? self::SEGMENTS[self::PRIVATE];
     }
 
-    /** "Private", "Government", "Others", "Total" (for narrow table headings). */
+    /** "Private", "Government", "Total" (for narrow table headings). */
     public static function shortLabel(string $segment): string
     {
         return self::SHORT_LABELS[$segment] ?? self::SHORT_LABELS[self::PRIVATE];

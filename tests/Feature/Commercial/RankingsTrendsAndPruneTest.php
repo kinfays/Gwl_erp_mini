@@ -81,7 +81,7 @@ class RankingsTrendsAndPruneTest extends CommercialTestCase
         $faulty = collect($july['meters'])->firstWhere('code', 'F');
         $this->assertSame(1, $faulty['accounts']);
         $this->assertSame(1, $faulty['estimated']);
-        $this->assertSame(100.0, $july['current']['estimated_faulty_share'], 'the one estimated bill is on a faulty meter');
+        $this->assertSame(1, collect($july['quality']['rows'])->firstWhere('key', 'estimate_system')['customers'], 'ESTIMATED is the system-generated estimate, whatever the meter says');
         $this->assertSame('611', $july['categories'][0]['category']);
 
         Livewire::actingAs($rcom)->test(Trends::class)->assertSee('Meter health')->assertDontSee('Upload more months');

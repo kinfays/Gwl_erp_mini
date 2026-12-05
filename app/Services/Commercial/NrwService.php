@@ -19,12 +19,12 @@ use Illuminate\Support\Facades\Cache;
  * For a district and a month:
  *  - supplied = the SIV Volume supplied that Distribution STORED (read only through Distribution's SupplyReader; never
  *    Final - Initial again);
- *  - billed = the Commercial billed volume (Sales, the `Consume` m3) of ALL customers (Private + MDAs + Others; never Private
+ *  - billed = the Commercial billed volume (Sales, the `Consume` m3) of ALL customers (All = Private + Government (MDAs); never Private
  *    only), from the facts of the live upload (FactReader; never the customer rows);
  *  - joined by district_id, never by a name;
  *  - nrw_m3 = supplied - billed (bcmath; a negative one is kept and flagged "check meters or timing", never clipped),
  *    nrw_pct = nrw_m3 / supplied x 100 and billed_per_100_supplied = billed / supplied x 100 (null unless supplied > 0),
- *    estimated_share = estimated bills / customers (CommercialKpiService::share(), the billing analytics' definition),
+ *    estimated_share = bills billed on an estimate (either estimate) / customers (CommercialKpiService::share(), the billing analytics' definition),
  *    billed_rate = billing for the period / billed m3 (pesewas per m3) and value_lost = nrw_m3 x that rate (pesewas), only when
  *    nrw_m3 > 0 and billed > 0.
  *

@@ -23,7 +23,7 @@
                 <x-ui.segmented label="Which group to rank on" wire:model.live="group" :options="$groups" />
             </div>
             @if ($group === 'all')
-                <p class="cell-muted mt-2">Total is Private + Government (MDAs): its actual and its target. Others is not included.</p>
+                <p class="cell-muted mt-2">Total is Private + Government (MDAs): its actual and its target.</p>
             @endif
         </x-ui.card>
 

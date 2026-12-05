@@ -3,9 +3,12 @@
 namespace Tests\Feature\Commercial;
 
 use App\Models\DistSivReading;
+use App\Services\Commercial\CommercialKpiService;
 use App\Services\Commercial\NrwService;
+use App\Services\Distribution\DistributionBooksVersion;
 use App\Services\Distribution\SupplyReader;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Commercial\BillingWorkbook;
 
 /**
  * NRW arithmetic and statuses (NrwService, the only calculation). Every expected figure is worked out by hand in the test.
@@ -22,7 +25,7 @@ class NrwCalculationTest extends NrwTestCase
 
         $this->assertSame(NrwService::OK, $row['status']);
         $this->assertSame('100.000', $row['supplied_m3']);
-        // All customers: 10 + 10 + 10 (Others included) = 30 m3. Private only would be 20 m3 and NRW 80 %.
+        // All customers (Private + Government): 10 + 10 + 10 = 30 m3. Private only would be 20 m3 and NRW 80 %.
         $this->assertSame('30.000', $row['billed_m3']);
         $this->assertSame('70.000', $row['nrw_m3']);
         $this->assertSame(70.0, $row['nrw_pct']);
@@ -32,6 +35,18 @@ class NrwCalculationTest extends NrwTestCase
         $this->assertSame(75600, $row['value_lost']);
         $this->assertSame(0.0, $row['estimated_share']);
         $this->assertFalse($row['negative']);
+    }
+
+    public function test_a_not_counted_customer_never_reaches_nrw(): void
+    {
+        // The same month plus a 651 fee customer with 50 m3 on Amasaman 4602: it is kept but never counted.
+        $this->publishMonth($this->nrwMonth()->route('AMASAMAN', '4602', [BillingWorkbook::customer('100000000099', ['service_category' => '651', 'consume' => 50, 'bill_month' => 'Jul-2026'])]));
+        $this->recordSiv($this->amasaman, '2026-07', '1100', '1000');
+
+        $row = $this->rowOf($this->nrw()->report($this->rcom(), NrwService::REACH_COMMERCIAL, null, '2026-07'), $this->amasaman);
+
+        $this->assertSame('30.000', $row['billed_m3'], 'Private + Government only: the 50 m3 of the Not counted fee is left out');
+        $this->assertSame(70.0, $row['nrw_pct']);
     }
 
     public function test_the_estimated_share_is_the_billing_analytics_share_of_customers(): void
@@ -53,7 +68,7 @@ class NrwCalculationTest extends NrwTestCase
         $reading = $this->recordSiv($this->amasaman, '2026-07', '1100', '1000');
         // A stored value that is NOT final - initial: NRW must show it as it is.
         DB::table('dist_siv_readings')->where('id', $reading->id)->update(['volume_supplied' => '90.000']);
-        \App\Services\Distribution\DistributionBooksVersion::touch($this->accraWest->id);
+        DistributionBooksVersion::touch($this->accraWest->id);
 
         $row = $this->rowOf($this->nrw()->report($this->rcom(), NrwService::REACH_COMMERCIAL, null, '2026-07'), $this->amasaman);
 
@@ -243,7 +258,7 @@ class NrwCalculationTest extends NrwTestCase
     public function test_existing_commercial_figures_are_untouched_by_nrw(): void
     {
         $this->publishMonth($this->nrwMonth());
-        $kpi = app(\App\Services\Commercial\CommercialKpiService::class);
+        $kpi = app(CommercialKpiService::class);
         $before = $kpi->overview($this->rcom(), '2026-07', 'all');
 
         $this->recordSiv($this->amasaman, '2026-07', '1100', '1000');

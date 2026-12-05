@@ -7,7 +7,7 @@ use App\Services\Commercial\Vocabulary;
 use Livewire\Attributes\Url;
 
 /**
- * The month (an uploaded month of the region on screen; the latest by default) and the Private / Others / All switch (Private
+ * The month (an uploaded month of the region on screen; the latest by default) and the Private / Government (MDAs) / All switch (Private
  * by default) shared by the Commercial screens. Only the choice lives here; the months come from CommercialKpiService.
  */
 trait PicksMonthAndSegment

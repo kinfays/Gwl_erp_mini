@@ -7,6 +7,7 @@ use App\Http\Controllers\Concerns\EnforcesModuleAccess;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Permission;
+use App\Services\Commercial\BreakdownService;
 use App\Services\Commercial\CommercialExportService;
 use App\Services\Commercial\CommercialKpiService;
 use App\Services\Commercial\CommercialScope;
@@ -32,7 +33,7 @@ class CommercialExportController extends Controller
 {
     use EnforcesModuleAccess;
 
-    public const CUSTOMER_REPORTS = ['debtors', 'new_customers'];
+    public const CUSTOMER_REPORTS = ['debtors', 'new_customers', 'growth_accounts'];
 
     public function download(Request $request, string $report, string $format, CommercialScope $scope, CommercialKpiService $kpi, CommercialExportService $exports): Response|RedirectResponse
     {
@@ -49,6 +50,10 @@ class CommercialExportController extends Controller
             return $this->dashboard($request, $format, $scope, $kpi, $exports);
         }
 
+        if ($report === 'balances') {
+            return $this->balances($request, $format, $scope, $kpi, $exports);
+        }
+
         $segment = Vocabulary::segment($request->query('segment'));
         $region = $request->query('region');
         $district = $request->query('district') ? $scope->findDistrict($user, (string) $request->query('district')) : null;
@@ -60,8 +65,11 @@ class CommercialExportController extends Controller
             'overview' => $exports->overview($user, $month, $segment, $region),
             'district' => $district ? $exports->district($user, $district, $month, $segment) : abort(404),
             'rankings' => $exports->rankings($user, $month, $region, $request->query('group')),
+            // The category breakdown of the region, or of one district inside the reach (404 outside).
+            'breakdown' => $exports->breakdown($user, $month, $district?->region_id ?? $region, $district),
             'debtors' => $exports->debtors($user, $month, $segment, $district, (string) $request->query('list', 'all'), (string) $request->query('search', '')),
             'new_customers' => $exports->newCustomers($user, $month, $segment, $district, (string) $request->query('window', 'month'), (string) $request->query('search', '')),
+            'growth_accounts' => $exports->growthAccounts($user, $month, $segment, $district, (string) $request->query('list', 'disconnected'), (string) $request->query('search', '')),
             default => abort(404),
         };
 
@@ -158,6 +166,75 @@ class CommercialExportController extends Controller
         ]);
 
         $filename = 'commercial_dashboard_'.(Str::slug($layout['file']['region']) ?: 'region').'_'.$layout['file']['period'].'_'.$segment.'.pdf';
+
+        return response($output, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+        ]);
+    }
+
+    /**
+     * The Overview's Breakdown tab (BreakdownService) as Excel (Notes + four sheets) or an A4 landscape PDF, from the SAME
+     * payload as the screen. Needs commercial.export AND commercial.view_customers (the tab reads customer rows). The district
+     * is resolved inside the reach first (404 outside, exactly as the screen). One audit row of ids, the month, the group and
+     * row counts per table: never a name, an account number, a route or an amount.
+     */
+    protected function balances(Request $request, string $format, CommercialScope $scope, CommercialKpiService $kpi, CommercialExportService $exports): Response|RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($scope->seesCustomers($user), 403, 'You do not have permission to export customer figures.');
+        $segment = Vocabulary::segment($request->query('segment'));
+        $region = $request->query('region');
+        $context = $kpi->context($user, $region);
+        $asked = $request->query('district');
+        $district = null;
+
+        if ($asked !== null && $asked !== '') {
+            $district = $context['region_id']
+                ? $scope->districtsIn($user, $context['region_id'])->where('districts.region_id', $context['region_id'])->whereKey((int) $asked)->first()
+                : null;
+            abort_unless($district && (string) $district->id === (string) $asked, 404);
+        }
+
+        $month = $kpi->monthFor($context, (string) $request->query('month'));
+        abort_unless($month, 404);
+
+        $payload = app(BreakdownService::class)->build($user, $month, $segment, $region, $district);
+        abort_unless($payload, 404);
+
+        $isPdf = $format === 'pdf';
+        $generatedAt = now();
+        $layout = $isPdf ? $exports->balancesPdf($payload, $generatedAt) : $exports->balances($payload);
+        $counts = [
+            'statuses' => $payload['has_customers'] ? count($payload['statuses']['rows']) : 0,
+            'bills' => $payload['has_customers'] ? count($payload['bills']['rows']) : 0,
+            'bands' => $payload['has_customers'] ? count($payload['bands']['rows']) : 0,
+            'routes' => count($payload['routes']['rows']),
+        ];
+        $filename = 'commercial_balances_'.(Str::slug($layout['file']['region']) ?: 'region').'_'.$layout['file']['period'].'_'.$segment.'.'.($isPdf ? 'pdf' : 'xlsx');
+
+        if (! $isPdf) {
+            AuditLog::record('commercial.export_balances_xlsx', Permission::MODULE_COMMERCIAL, null, null, null, null, [
+                'period' => $month, 'segment' => $segment, 'region_id' => $payload['region_id'], 'district_id' => $payload['district_id'], 'rows' => $counts,
+            ]);
+
+            return Excel::download(new TitledReportExport($layout, $generatedAt), $filename);
+        }
+
+        $options = new Options;
+        $options->set('defaultFont', 'DejaVu Sans');
+        $options->set('isRemoteEnabled', false);
+
+        $pdf = new Dompdf($options);
+        $pdf->loadHtml(view('exports.commercial-balances-pdf', ['report' => $layout])->render());
+        $pdf->setPaper('a4', 'landscape');
+        $pdf->render();
+        $output = $pdf->output();
+
+        // Written once the PDF exists: ids, the month, the group and counts only.
+        AuditLog::record('commercial.export_balances_pdf', Permission::MODULE_COMMERCIAL, null, null, null, null, [
+            'period' => $month, 'segment' => $segment, 'region_id' => $payload['region_id'], 'district_id' => $payload['district_id'], 'rows' => $counts,
+        ]);
 
         return response($output, 200, [
             'Content-Type' => 'application/pdf',

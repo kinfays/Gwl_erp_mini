@@ -45,15 +45,20 @@ class BillingUploadTest extends CommercialTestCase
         $this->assertSame(10800, (int) $row->month_total, 'pesewas');
         $this->assertSame('10.000', Volume::normalise($row->consume));
         $this->assertSame('2026-07-15', substr((string) $row->last_pay_date, 0, 10));
-        $this->assertSame('others', CategoryGroups::segmentOf(ComCustomerMonth::query()->where('account_no', '100000000003')->value('service_category')), '651 Reconnection Fee is Others');
+        $this->assertSame('others', CategoryGroups::segmentOf(ComCustomerMonth::query()->where('account_no', '100000000003')->value('service_category')), '651 Reconnection Fee is Not counted');
+        $this->assertSame(1, ComCustomerMonth::query()->where('account_no', '100000000003')->count(), 'a Not counted customer is kept in the data');
+        $this->assertStringContainsString('Reconnection Fee (651) (1 customer)', implode(' ', $upload->checks['warnings']), 'the uploader is told, customers only');
+        $this->assertSame(4, $upload->preview['totals']['counted']['accounts'], 'the preview counts Private + Government');
+        $this->assertSame(5, $upload->preview['totals']['accounts'], 'the file\'s own totals keep every row');
 
         $this->assertSame(0, $this->scope()->routeFacts($rcom)->count(), 'nothing counts until it is published');
         $this->assertSame(0, $this->scope()->customers($rcom)->count());
 
         $this->uploads()->publish($rcom, $upload->id);
 
-        $this->assertSame(4, $this->scope()->routeFacts($rcom)->count(), 'Amasaman Private + Others, Sowutuom, Odorkor');
-        $this->assertSame(5, $this->scope()->customers($rcom)->count());
+        $this->assertSame(3, $this->scope()->routeFacts($rcom)->count(), 'Amasaman, Sowutuom, Odorkor (Private): the Not counted fact is never read');
+        $this->assertSame(4, ComRouteFact::query()->where('upload_id', $upload->id)->count(), 'but it is kept');
+        $this->assertSame(4, $this->scope()->customers($rcom)->count(), 'the Not counted customer is never read');
     }
 
     public function test_the_quirks_of_the_real_file_are_read(): void
@@ -67,7 +72,7 @@ class BillingUploadTest extends CommercialTestCase
         $customers[] = BillingWorkbook::customer('1234567890123', ['account_name' => 'Thirteen digits']);
         $customers[] = BillingWorkbook::customer('500000000001', ['last_pay_date' => new DateTimeImmutable('1900-01-01'), 'last_read_date' => new DateTimeImmutable('2000-01-01'), 'bill_status' => 'ESTIMATE', 'meter_status' => 'F']);
         $customers[] = BillingWorkbook::customer('500000000002', ['bill_status' => 'Estimated', 'meter_status' => '', 'paid_this_month' => 500]);
-        $customers[] = BillingWorkbook::customer('500000000003', ['bill_status' => 'UNBILLED', 'water_charge' => 0, 'rural_water' => 0, 'fire_fighting' => 0, 'service_charge' => 0, 'account_status' => 'DISCONNECTED']);
+        $customers[] = BillingWorkbook::customer('500000000003', ['bill_status' => 'UNBILLED', 'water_charge' => 0, 'rural_water' => 0, 'fire_fighting' => 0, 'service_charge' => 0, 'account_status' => 'DISC']);
 
         $workbook = BillingWorkbook::make()->route('AMASAMAN', '4601', $customers)->withGrandTotal();
         $upload = $this->publishMonth($workbook);
@@ -78,16 +83,23 @@ class BillingUploadTest extends CommercialTestCase
         $sentinel = ComCustomerMonth::query()->where('account_no', '500000000001')->sole();
         $this->assertNull($sentinel->last_pay_date, '1900-01-01 means never');
         $this->assertNull($sentinel->last_read_date, '2000-01-01 means none');
-        $this->assertSame('ESTIMATED', $sentinel->bill_status);
+        $this->assertSame('ESTIMATE', $sentinel->bill_status, 'ESTIMATE (no meter or faulty meter) is kept apart');
         $this->assertSame('F', $sentinel->meter_status);
-        $this->assertSame('ESTIMATED', ComCustomerMonth::query()->where('account_no', '500000000002')->value('bill_status'));
+        $this->assertSame('ESTIMATED', ComCustomerMonth::query()->where('account_no', '500000000002')->value('bill_status'), 'ESTIMATED (system generated), any case');
+        $this->assertTrue($upload->estimates_split, 'a month read now can be split');
         $this->assertSame('U', ComCustomerMonth::query()->where('account_no', '500000000002')->value('meter_status'), 'blank is unknown');
 
         $fact = ComRouteFact::query()->where('segment', 'private')->sole();
         $this->assertSame(1005, (int) $fact->accounts);
         $this->assertSame(1004, (int) $fact->billed_accounts);
-        $this->assertSame(2, (int) $fact->estimated_count);
+        $this->assertSame(2, (int) $fact->estimated_count, 'billed on an estimate: both together');
         $this->assertSame(1, (int) $fact->estimated_faulty_count);
+        $this->assertSame(1, (int) $fact->estimate_no_meter_count);
+        $this->assertSame(1, (int) $fact->estimate_system_count);
+        $this->assertSame(10800, (int) $fact->estimate_no_meter_billing);
+        $this->assertSame(10800, (int) $fact->estimate_system_billing);
+        $this->assertSame(21600, (int) $fact->estimated_billing);
+        $this->assertSame(0, (int) $fact->unbilled_billing, 'the unbilled account was billed nothing');
         $this->assertSame(1, (int) $fact->unbilled_count);
         $this->assertSame(1, (int) $fact->disconnected_count);
         // 500000000002 paid 500 against 50 + 108 (credit 342), the unbilled one paid 100 against 50 (credit 50): credits are
@@ -167,7 +179,7 @@ class BillingUploadTest extends CommercialTestCase
         $this->assertSame(0, ComCustomerMonth::query()->where('upload_id', $first->id)->count(), 'a replaced upload loses its customer rows');
         $this->assertSame(4, ComRouteFact::query()->where('upload_id', $first->id)->count(), 'but keeps its facts');
         $this->assertSame(1, ComUpload::query()->live()->count());
-        $this->assertSame(5, $this->scope()->customers($rcom)->count(), 'only the live upload is read');
+        $this->assertSame(4, $this->scope()->customers($rcom)->count(), 'only the live upload is read (and only counted customers)');
 
         $this->expectException(UniqueConstraintViolationException::class);
         DB::table('com_uploads')->where('id', $first->id)->update(['live_period' => DB::table('com_uploads')->where('id', $second->id)->value('live_period')]);
@@ -193,7 +205,8 @@ class BillingUploadTest extends CommercialTestCase
 
         $this->assertSame(0, $upload->blocker_count, json_encode($upload->checks));
         $this->assertSame(5, $upload->customer_count);
-        $this->assertSame([], $upload->checks['warnings'], 'the named data sheet is read without a sheet warning');
+        $this->assertCount(1, $upload->checks['warnings'], 'the named data sheet is read without a sheet warning');
+        $this->assertStringStartsWith('These service categories in the file are not counted', $upload->checks['warnings'][0], 'only the not-counted note (651)');
     }
 
     public function test_a_route_repeated_in_its_own_district_is_added_together_with_a_warning(): void
@@ -202,7 +215,7 @@ class BillingUploadTest extends CommercialTestCase
         $upload = $this->upload($this->rcom(), $file);
 
         $this->assertSame(0, $upload->blocker_count, json_encode($upload->checks));
-        $this->assertCount(1, $upload->checks['warnings']);
+        $this->assertCount(2, $upload->checks['warnings'], 'the repeat, and the not-counted note (651)');
         $this->assertStringContainsString('AMASAMAN 4601 appears more than once', $upload->checks['warnings'][0]);
 
         $this->uploads()->publish($this->rcom(), $upload->id);

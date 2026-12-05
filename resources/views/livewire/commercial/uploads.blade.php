@@ -114,7 +114,9 @@
                             // A preview read before the groups (private_* keys only) still shows its Private figures.
                             $group = fn (array $row, string $segment, string $key) => $row['segments'][$segment][$key] ?? ($segment === 'private' ? ($row['private_'.$key] ?? null) : null);
                             $cell = fn ($value, string $key) => $value === null ? '-' : ($key === 'volume' ? $volume($value) : ($key === 'accounts' ? number_format($value) : $money($value)));
-                            $columns = [['private', 'accounts', 'Private customers'], ['private', 'volume', 'Private sales (m3)'], ['private', 'billing', 'Private billing (GH¢)'], ['private', 'collection', 'Private collection (GH¢)'], ['mda', 'accounts', 'MDA customers'], ['mda', 'billing', 'MDA billing (GH¢)'], ['mda', 'collection', 'MDA collection (GH¢)'], ['others', 'accounts', 'Other customers'], ['others', 'collection', 'Other collection (GH¢)']];
+                            $columns = [['private', 'accounts', 'Private customers'], ['private', 'volume', 'Private sales (m3)'], ['private', 'billing', 'Private billing (GH¢)'], ['private', 'collection', 'Private collection (GH¢)'], ['mda', 'accounts', 'Government customers'], ['mda', 'volume', 'Government sales (m3)'], ['mda', 'billing', 'Government billing (GH¢)'], ['mda', 'collection', 'Government collection (GH¢)']];
+                            // Private + Government (worked out by BillingUploadService; a preview read before it has none: "-").
+                            $counted = fn (array $row, string $key) => $row['counted'][$key] ?? null;
                         @endphp
                         <x-ui.table label="Preview of the month by district" :sticky="false" class="dash-row">
                             <x-slot:head>
@@ -125,8 +127,8 @@
                                     @foreach ($columns as [$segmentKey, $key, $heading])
                                         <th scope="col" class="num">{{ $heading }}</th>
                                     @endforeach
-                                    <th scope="col" class="num">All billing (GH¢)</th>
-                                    <th scope="col" class="num">All collection (GH¢)</th>
+                                    <th scope="col" class="num">Counted billing (GH¢)</th>
+                                    <th scope="col" class="num">Counted collection (GH¢)</th>
                                 </tr>
                             </x-slot:head>
                             @foreach (array_merge($preview['districts'], [['name' => 'Whole file', 'district_id' => -1, 'is_total' => true] + $preview['totals']]) as $row)
@@ -137,18 +139,12 @@
                                     @foreach ($columns as [$segmentKey, $key, $heading])
                                         <td class="num">{{ $cell($group($row, $segmentKey, $key), $key) }}</td>
                                     @endforeach
-                                    <td class="num">{{ $money($row['billing']) }}</td>
-                                    <td class="num">{{ $money($row['collection']) }}</td>
+                                    <td class="num">{{ $cell($counted($row, 'billing'), 'billing') }}</td>
+                                    <td class="num">{{ $cell($counted($row, 'collection'), 'collection') }}</td>
                                 </tr>
                             @endforeach
                         </x-ui.table>
-                        <p class="cell-muted dash-row">Groups are those of the company's Revenue Summary Report By Category (Commercial > the "What is in ...?" note). Collection is Total Payments: Paid This Month + Prev Month Payment + Offset Payment.</p>
-                        @if (! empty($preview['unmapped']))
-                            <x-ui.alert tone="info" role="status" class="dash-row">
-                                Not in a category group, counted under Others as Unknown:
-                                {{ implode(', ', array_map(fn ($u) => ($u['code'] === '' ? 'blank' : $u['code']).' ('.number_format($u['accounts']).' '.\Illuminate\Support\Str::plural('customer', $u['accounts']).')', $preview['unmapped'])) }}.
-                            </x-ui.alert>
-                        @endif
+                        <p class="cell-muted dash-row">"Customers" counts every row of the file (its own totals). The group columns are Private and Government (MDAs) only: the module counts nothing else (Commercial > the "What is in ...?" note). Collection is Total Payments: Paid This Month + Prev Month Payment + Offset Payment.</p>
                     @endif
 
                     <div class="flex flex-wrap gap-3 dash-row">

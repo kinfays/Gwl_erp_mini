@@ -9,7 +9,7 @@ use Livewire\Component;
 
 /**
  * Commercial > Category groups (super_admin only; docs/23-module-commercial.md): which service categories are Private, MDAs or
- * Others. Code, name, group and "confirmed" per category; a new code can be added; nothing is deleted. Every rule (who, the
+ * Not counted. Code, name, group and "confirmed" per category; a new code can be added; nothing is deleted. Every rule (who, the
  * checks, the audit, the books version and the rebuild of the facts) is CategoryGroups::save()'s: this screen only collects
  * the form.
  */

@@ -177,6 +177,38 @@ class DashboardChartSvg
         return self::uri($width, $height, $svg);
     }
 
+    /**
+     * Vertical bars (a column chart): columns [label under it, value (>= 0), text printed above it], on a scale 0..$max. bars()
+     * draws horizontal bars only; this is its upright sibling (the Breakdown tab's consumption bands).
+     *
+     * @param  list<array{label: string, value: float|null, text: string}>  $columns
+     */
+    public static function columns(array $columns, float $max, string $color, int $width = 460, int $height = 200): string
+    {
+        $top = 16;
+        $bottom = 30;
+        $plotH = $height - $top - $bottom;
+        $slot = $width / max(1, count($columns));
+        $barW = max(4, $slot * 0.6);
+        $max = $max > 0 ? $max : 1.0;
+        $base = $top + $plotH;
+        $svg = ['<line x1="0" y1="'.$base.'" x2="'.$width.'" y2="'.$base.'" stroke="'.self::GRID.'" stroke-width="1"/>'];
+
+        foreach ($columns as $i => $column) {
+            $cx = round($slot * $i + $slot / 2, 2);
+            $h = $column['value'] !== null && $column['value'] > 0 ? round(min(1.0, $column['value'] / $max) * $plotH, 2) : 0;
+
+            if ($h > 0) {
+                $svg[] = '<rect x="'.round($cx - $barW / 2, 2).'" y="'.round($base - $h, 2).'" width="'.round($barW, 2).'" height="'.$h.'" fill="'.$color.'"/>';
+            }
+
+            $svg[] = self::text($cx, round($base - $h - 3, 2), $column['text'], 8, self::INK, 'middle', 'bold');
+            $svg[] = self::text($cx, $height - 16, $column['label'], 8, self::MUTED, 'middle');
+        }
+
+        return self::uri($width, $height, $svg);
+    }
+
     /** A step (1, 2 or 5 x 10^n) giving about four grid lines up to at least $max, and the top of the scale. */
     protected static function niceScale(float $max): array
     {

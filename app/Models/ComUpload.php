@@ -54,6 +54,7 @@ class ComUpload extends Model
         'preview' => 'array',
         // The month's collection lacks Prev Month Payment and Offset Payment (read before they were kept, or missing in the file).
         'collection_partial' => 'boolean',
+        'estimates_split' => 'boolean',
         'processed_at' => 'datetime',
         'published_at' => 'datetime',
         'voided_at' => 'datetime',

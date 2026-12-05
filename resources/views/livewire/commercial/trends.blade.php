@@ -2,7 +2,7 @@
     $fmt = \App\Services\Commercial\Format::class;
     $money = fn ($pesewas) => \App\Services\Commercial\Money::format($pesewas);
     $label = fn ($key) => $key ? \App\Services\Commercial\Period::label(\App\Services\Commercial\Period::fromKey($key)) : '';
-    $direction = ['up' => 'Going up', 'down' => 'Going down', 'steady' => 'Steady'];
+    $arrow = fn (?string $value) => view('livewire.commercial.partials.trend-arrow', ['arrow' => $value])->render();
 @endphp
 <div>
     @assets
@@ -47,14 +47,13 @@
                         <tr>
                             <th scope="col">Figure</th>
                             <th scope="col" class="num">This month</th>
-                            <th scope="col" class="num">On last month</th>
-                            <th scope="col" class="num">Same month last year</th>
+                            <th scope="col" class="num">Efficiency</th>
+                            <th scope="col" class="num">Against last month</th>
+                            <th scope="col" class="num">Against same month last year</th>
                             <th scope="col" class="num">Year to date</th>
                             <th scope="col" class="num">3-month average before</th>
-                            <th scope="col">Direction</th>
                             @if ($withTargets)
                                 <th scope="col" class="num">Year-to-date efficiency</th>
-                                <th scope="col" class="num">Of the year's target</th>
                             @endif
                         </tr>
                     </x-slot:head>
@@ -62,16 +61,21 @@
                         @php $h = $trends['headline'][$key]; @endphp
                         <tr>
                             <th scope="row">{{ $kpiLabel }}</th>
-                            <td class="num">{{ $fmt::kpi($key, $h['now'], true) }}</td>
-                            <td class="num">{{ $h['change'] === null ? '-' : ($h['change'] > 0 ? '+' : '').$fmt::percent($h['change']) }}</td>
-                            <td class="num">{{ $h['last_year'] === null ? 'Not uploaded yet' : (($h['change_last_year'] > 0 ? '+' : '').$fmt::percent($h['change_last_year'])) }}</td>
+                            <td class="num">{{ $fmt::kpi($key, $h['now'], true) }} {!! $arrow($h['now_arrow']) !!}</td>
+                            <td class="num">
+                                @if (! $h['has_target_view'] || $h['efficiency'] === null)
+                                    -
+                                @else
+                                    <span class="com-tone-{{ $h['efficiency_tone'] ?? 'none' }}">{{ $fmt::percent($h['efficiency']) }}</span> {!! $arrow($h['efficiency_arrow']) !!}
+                                @endif
+                            </td>
+                            <td class="num">{{ $h['change'] === null ? '-' : ($h['change'] > 0 ? '+' : '').$fmt::percent($h['change']) }} {!! $arrow($h['change_arrow']) !!}</td>
+                            <td class="num">{{ $h['last_year'] === null ? 'Not uploaded yet' : (($h['change_last_year'] > 0 ? '+' : '').$fmt::percent($h['change_last_year'])) }} {!! $arrow($h['last_year_arrow']) !!}</td>
                             <td class="num">{{ $fmt::kpi($key, $h['ytd'], true) }} <span class="cell-muted">({{ $h['ytd_months'] }} {{ \Illuminate\Support\Str::plural('month', $h['ytd_months']) }})</span></td>
-                            <td class="num">{{ $h['average_3m'] === null ? 'Needs 3 earlier months' : $fmt::kpi($key, $h['average_3m'], true) }}</td>
-                            <td>{{ $h['direction'] === null ? '-' : $direction[$h['direction']] }}</td>
+                            <td class="num">{{ $h['average_3m'] === null ? 'Needs 3 earlier months' : $fmt::kpi($key, $h['average_3m'], true) }} {!! $h['average_3m'] === null ? '' : $arrow($h['average_arrow']) !!}</td>
                             @if ($withTargets)
                                 @php $t = $ytdTargets['kpis'][$key]; @endphp
                                 <td class="num"><span class="com-tone-{{ $t['ytd_efficiency'] === null ? 'none' : (app(\App\Services\Commercial\CommercialKpiService::class)->tone($t['ytd_efficiency']) ?? 'none') }}">{{ $fmt::percent($t['ytd_efficiency']) }}</span></td>
-                                <td class="num">{{ $fmt::percent($t['year_share']) }}</td>
                             @endif
                         </tr>
                     @endforeach
@@ -91,29 +95,53 @@
                     <x-ui.chart type="line" label="Collection ratio by month" :labels="$labels"
                         :series="[['label' => 'Collection ratio %', 'data' => $points->map(fn ($p) => $p['collection_ratio'] === null ? 0 : round($p['collection_ratio'] * 100, 1))->all()]]" :height="240" />
                 </x-ui.card>
-                <x-ui.card title="Unbilled and estimated bills (% of customers)">
-                    <x-ui.chart type="line" label="Unbilled and estimated shares by month" unit="%" :labels="$labels"
-                        :series="[['label' => 'Unbilled', 'data' => $points->pluck('unbilled_share')->map(fn ($v) => $v ?? 0)->all()], ['label' => 'Estimated', 'data' => $points->pluck('estimated_share')->map(fn ($v) => $v ?? 0)->all()]]" :height="240" />
+                <x-ui.card title="Not billed and billed on an estimate (% of customers)">
+                    <x-ui.chart type="line" label="Not billed and billed on an estimate, shares by month" unit="%" :labels="$labels"
+                        :series="[['label' => 'Not billed', 'data' => $points->pluck('unbilled_share')->map(fn ($v) => $v ?? 0)->all()], ['label' => \App\Services\Commercial\Vocabulary::ESTIMATED_LABEL, 'data' => $points->pluck('estimated_share')->map(fn ($v) => $v ?? 0)->all()]]" :height="240" />
                 </x-ui.card>
-                <x-ui.card title="Owed and credits (GH¢)">
-                    <x-ui.chart type="bar" label="Owed balance and credits by month" unit="GH¢" :labels="$labels"
-                        :series="[['label' => 'Owed', 'data' => $points->map(fn ($p) => round($p['owed'] / 100, 2))->all(), 'color' => 'danger'], ['label' => 'Credits', 'data' => $points->map(fn ($p) => round($p['credit'] / 100, 2))->all(), 'color' => 'success']]" :height="240" />
+                <x-ui.card title="Total Arrears and credits (GH¢)">
+                    <x-ui.chart type="bar" label="Total Arrears and credits by month" unit="GH¢" :labels="$labels"
+                        :series="[['label' => 'Total Arrears', 'data' => $points->map(fn ($p) => round($p['owed'] / 100, 2))->all(), 'color' => 'danger'], ['label' => 'Credits', 'data' => $points->map(fn ($p) => round($p['credit'] / 100, 2))->all(), 'color' => 'success']]" :height="240" />
                 </x-ui.card>
             </div>
 
             @php $c = $trends['current']; @endphp
-            <div class="ui-stat-grid dash-row">
-                <x-ui.stat-tile label="Not billed this month" :value="$fmt::percent($c['unbilled_share'])" icon="file-text" meta="Share of customers" />
-                <x-ui.stat-tile label="Estimated bills" :value="$fmt::percent($c['estimated_share'])" icon="triangle-alert" meta="Share of customers" />
-                <x-ui.stat-tile label="Estimated because the meter is faulty or missing" :value="$fmt::percent($c['estimated_faulty_share'])" icon="gauge" meta="Share of the estimated bills" />
-                <x-ui.stat-tile label="Owed (GH¢)" :value="$money($c['owed'])" icon="wallet" tone="danger" :meta="'Credits GH¢ '.$money($c['credit']).', kept apart'" />
-            </div>
+            @if ($trends['quality'])
+                @php $q = $trends['quality']; @endphp
+                <div class="grid gap-4 lg:grid-cols-3 dash-row">
+                    <x-ui.card title="Billing quality" :description="'How the bills of '.$label($trends['month']).' were made. Billed this month is the Month Total of those accounts; the % of value is its share of the group\'s billing this month.'" :padded="false" class="lg:col-span-2">
+                        <x-ui.table :label="'Billing quality, '.$label($trends['month'])" :sticky="false">
+                            <x-slot:head>
+                                <tr><th scope="col">Bills</th><th scope="col" class="num">Customers</th><th scope="col" class="num">Share of customers</th><th scope="col" class="num">Billed this month (GH¢)</th><th scope="col" class="num">% of value</th></tr>
+                            </x-slot:head>
+                            @foreach ($q['rows'] as $row)
+                                <tr wire:key="quality-{{ $row['key'] }}" @class(['font-semibold' => $row['key'] === 'estimated'])>
+                                    <th scope="row">
+                                        {{ $row['label'] }}
+                                        @if ($row['info'])
+                                            <span class="com-info" tabindex="0" role="note" title="{{ $row['info'] }}" aria-label="{{ $row['info'] }}"><x-ui.icon name="info" class="icon-sm" /></span>
+                                        @endif
+                                    </th>
+                                    <td class="num">{{ $row['customers'] === null ? '-' : number_format($row['customers']) }}</td>
+                                    <td class="num">{{ $fmt::percent($row['customer_share']) }}</td>
+                                    <td class="num">{{ $row['billed'] === null ? '-' : $money($row['billed']) }}</td>
+                                    <td class="num">{{ $fmt::percent($row['value_share']) }}</td>
+                                </tr>
+                            @endforeach
+                        </x-ui.table>
+                        @unless ($q['split'])
+                            <div class="p-4"><p class="cell-muted">This month was uploaded before the two estimates were kept apart, so they cannot be split ("-"). Upload the month again to split them; "{{ \App\Services\Commercial\Vocabulary::ESTIMATED_LABEL }}" (both together) is complete.</p></div>
+                        @endunless
+                    </x-ui.card>
+                    <x-ui.stat-tile label="Total Arrears (GH¢)" :value="$money($c['owed'])" icon="wallet" tone="danger" :meta="'Credits GH¢ '.$money($c['credit']).', kept apart'" />
+                </div>
+            @endif
 
             <div class="grid gap-4 lg:grid-cols-2 dash-row">
                 <x-ui.card title="Meter health" :padded="false">
                     <x-ui.table :label="'Meter health, '.$label($trends['month'])" :sticky="false">
                         <x-slot:head>
-                            <tr><th scope="col">Meter</th><th scope="col" class="num">Customers</th><th scope="col" class="num">Share</th><th scope="col" class="num">Estimated</th><th scope="col" class="num">Billing (GH¢)</th><th scope="col" class="num">Collection (GH¢)</th><th scope="col" class="num">Collection ratio</th></tr>
+                            <tr><th scope="col">Meter</th><th scope="col" class="num">Customers</th><th scope="col" class="num">Share</th><th scope="col" class="num">Billed on an estimate</th><th scope="col" class="num">Billed this month (GH¢)</th><th scope="col" class="num">% of value</th><th scope="col" class="num">Collection (GH¢)</th><th scope="col" class="num">Collection ratio</th></tr>
                         </x-slot:head>
                         @foreach ($trends['meters'] as $m)
                             <tr>
@@ -122,6 +150,7 @@
                                 <td class="num">{{ $fmt::percent($m['share']) }}</td>
                                 <td class="num">{{ number_format($m['estimated']) }}</td>
                                 <td class="num">{{ $money($m['billing']) }}</td>
+                                <td class="num">{{ $fmt::percent($m['billing_share']) }}</td>
                                 <td class="num">{{ $money($m['collection']) }}</td>
                                 <td class="num">{{ $fmt::ratio($m['collection_ratio']) }}</td>
                             </tr>
@@ -147,7 +176,7 @@
                     </x-ui.table>
                 </x-ui.card>
             </div>
-            <p class="cell-muted">Direction compares this month with the average of the three uploaded months before it: within 2% is steady.</p>
+            <p class="cell-muted">Arrows: on This month, against the average of the three uploaded months before it; on the comparisons, the change itself; on the 3-month average, against the average a month earlier; on Efficiency, against last month's efficiency in percentage points. Within 2 (% or points) is steady.</p>
         @endif
     @endif
 </div>

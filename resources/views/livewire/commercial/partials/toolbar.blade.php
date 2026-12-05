@@ -1,8 +1,8 @@
-{{-- Region (super_admin / Head Office reading every region), month (uploaded months only; or a screen's own `$toolbarExtra`) and the Private / Government (MDAs) / Others / All
+{{-- Region (super_admin / Head Office reading every region), month (uploaded months only; or a screen's own `$toolbarExtra`) and the Private / Government (MDAs) / All
      switch, with a "What is in ...?" note listing the categories of the chosen group (CategoryGroups, the only mapping). --}}
 @php
     $chosen = \App\Services\Commercial\Vocabulary::segment($segment ?? 'private');
-    $groups = \App\Services\Commercial\CategoryGroups::GROUPS;
+    $groups = array_map(fn ($segment) => \App\Services\Commercial\Vocabulary::segmentLabel($segment), \App\Services\Commercial\CategoryGroups::countedSegments());
 @endphp
 <x-ui.card class="dash-row">
     <div class="com-toolbar">
@@ -33,24 +33,19 @@
                 <summary class="link">What is in {{ \App\Services\Commercial\Vocabulary::segmentLabel($chosen) }}?</summary>
                 <div class="com-group-note-body">
                     @if ($chosen === 'all')
-                        <p>All customers: {{ implode(', ', $groups) }} together, as the REPORT TOTAL of the company's Revenue Summary Report By Category.</p>
+                        <p>All is {{ implode(' + ', $groups) }} together: every counted customer. It is the same as the Total used by the targets.</p>
                     @else
                         <ul>
                             @foreach (\App\Services\Commercial\CategoryGroups::categoriesOf($chosen) as $category)
                                 <li>{{ $category['name'] }} ({{ $category['code'] }})@if (! $category['confirmed']) <span class="cell-muted">, not yet assigned to a group</span>@endif</li>
                             @endforeach
                         </ul>
-                        @if ($chosen === 'others')
-                            <p class="cell-muted">Others also holds any category that is not in the list (shown as Unknown).</p>
-                        @endif
                     @endif
                 </div>
             </details>
         @endif
     </div>
-    @if ($chosen === 'others' && ($showSegments ?? true))
-        <p class="cell-muted mt-2">Others has no targets, so no efficiency: here you see the actual figures and the ratios.</p>
-    @elseif ($chosen === 'all' && ($showSegments ?? true))
-        <p class="cell-muted mt-2">All shows the figures of every customer, Others included. Its efficiency is the {{ \App\Services\Commercial\Vocabulary::TOTAL_EFFICIENCY_LABEL }}.</p>
+    @if ($chosen === 'all' && ($showSegments ?? true))
+        <p class="cell-muted mt-2">All is Private + Government (MDAs). Its target and efficiency are the Total (Private + Government).</p>
     @endif
 </x-ui.card>

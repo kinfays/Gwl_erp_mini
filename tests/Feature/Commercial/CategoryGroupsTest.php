@@ -93,12 +93,14 @@ class CategoryGroupsTest extends CommercialTestCase
 
     public function test_the_switch_and_old_links(): void
     {
-        $this->assertSame(['private', 'mda', 'others', 'all'], array_keys(Vocabulary::SEGMENTS));
+        $this->assertSame(['private', 'mda', 'all'], array_keys(Vocabulary::SEGMENTS), 'Private | Government (MDAs) | All: no Others');
+        $this->assertSame(['private', 'mda'], CategoryGroups::countedSegments());
+        $this->assertSame('Not counted', CategoryGroups::groupLabel('others'), 'the stored "others" is shown as Not counted, never "Others"');
         $this->assertSame('Government (MDAs)', Vocabulary::segmentLabel('mda'), 'the switch label of the mda group');
         $this->assertSame('Government', Vocabulary::shortLabel('mda'), 'narrow table headings');
         $this->assertSame('Total', Vocabulary::shortLabel('all'));
         $this->assertSame(CategoryGroups::PRIVATE, Vocabulary::PRIVATE, 'one value, written twice only because of Pint');
-        $this->assertSame('others', Vocabulary::segment('others'), 'an old ?segment=others link still works');
+        $this->assertSame('private', Vocabulary::segment('others'), 'an old ?segment=others link quietly becomes Private');
         $this->assertSame('private', Vocabulary::segment('private'));
         $this->assertSame('mda', Vocabulary::segment('MDAs'));
         $this->assertSame('private', Vocabulary::segment('nonsense'));
@@ -107,9 +109,10 @@ class CategoryGroupsTest extends CommercialTestCase
         $this->publishMonth($this->groupedMonth());
 
         Livewire::withQueryParams(['segment' => 'others'])->actingAs($this->rcom())->test(Overview::class)
-            ->assertSet('segment', 'others')
-            ->assertSee('What is in Others?')
-            ->assertSee('Reconnection Fee (651)');
+            ->assertSet('segment', 'private')
+            ->assertSee('What is in Private?')
+            ->assertDontSee('Others')
+            ->assertDontSee('Reconnection Fee (651)');
 
         Livewire::withQueryParams(['segment' => 'bogus'])->actingAs($this->rcom())->test(Overview::class)
             ->assertSet('segment', 'private')
@@ -123,29 +126,34 @@ class CategoryGroupsTest extends CommercialTestCase
         $upload = $this->publishMonth($this->groupedMonth());
 
         $warnings = implode(' ', $upload->checks['warnings']);
-        $this->assertStringContainsString('777 (1 customer)', $warnings, 'an unmapped code is a warning, never a block');
+        $this->assertStringContainsString('Unknown (777), not in the category groups (1 customer)', $warnings, 'an unmapped code is a warning, never a block');
+        $this->assertStringContainsString('Reconnection Fee (651) (1 customer)', $warnings, 'a Not counted code is named to the uploader, customers only');
+        $this->assertStringNotContainsString('GH', $warnings, 'never an amount');
         $this->assertSame(0, $upload->blocker_count);
-        $this->assertSame([['code' => '777', 'label' => 'Unknown (777)', 'accounts' => 1]], $upload->preview['unmapped']);
+        $this->assertSame([
+            ['code' => '651', 'label' => 'Reconnection Fee (651)', 'mapped' => true, 'accounts' => 1],
+            ['code' => '777', 'label' => 'Unknown (777)', 'mapped' => false, 'accounts' => 1],
+        ], $upload->preview['not_counted']);
         $this->assertSame(2, $upload->preview['totals']['segments']['private']['accounts']);
         $this->assertSame(2, $upload->preview['totals']['segments']['mda']['accounts']);
-        $this->assertSame(2, $upload->preview['totals']['segments']['others']['accounts'], '651 and the unmapped 777');
+        $this->assertSame(4, $upload->preview['totals']['counted']['accounts'], 'Private + Government');
+        $this->assertSame(6, $upload->preview['totals']['accounts'], 'the file\'s own totals keep every row (the reconciliation reads all rows)');
 
         $rcom = $this->rcom();
         $figures = [];
 
-        foreach (['private', 'mda', 'others', 'all'] as $segment) {
+        foreach (['private', 'mda', 'all'] as $segment) {
             $figures[$segment] = $this->kpi()->overview($rcom, '2026-07', $segment)['total']['figures'];
         }
 
         $this->assertSame(2, $figures['private']['accounts'], '609 Non Residential now counts as Private');
         $this->assertSame(2, $figures['mda']['accounts'], '620 and 623 are MDAs, in two districts');
-        $this->assertSame(2, $figures['others']['accounts']);
 
-        foreach (['accounts', 'billing', 'collection', 'owed', 'closing'] as $key) {
-            $this->assertSame($figures['private'][$key] + $figures['mda'][$key] + $figures['others'][$key], $figures['all'][$key], 'All = the three groups: '.$key);
+        foreach (['accounts', 'billing', 'collection', 'owed', 'closing', 'unbilled', 'estimated', 'disconnected'] as $key) {
+            $this->assertSame($figures['private'][$key] + $figures['mda'][$key], $figures['all'][$key], 'All = Private + Government: '.$key);
         }
 
-        $this->assertSame('60.000', $figures['all']['sales'], 'six customers of 10 m3');
+        $this->assertSame('40.000', $figures['all']['sales'], 'four counted customers of 10 m3 (651 and 777 are not counted)');
 
         // A district's route facts keep district + code: Sowutuom 4601 (an MDA) is not Amasaman 4601.
         $amasaman = $this->kpi()->district($rcom, $this->amasaman, '2026-07', 'mda');
@@ -159,7 +167,7 @@ class CategoryGroupsTest extends CommercialTestCase
         $this->assertSame('Security Services (620)', collect($debtors)->firstWhere('account_no', '100000000003')['category_label']);
     }
 
-    public function test_a_private_target_never_counts_for_government_or_others(): void
+    public function test_a_private_target_never_counts_for_government(): void
     {
         $rcom = $this->rcom();
         $this->publishMonth($this->groupedMonth());
@@ -169,9 +177,9 @@ class CategoryGroupsTest extends CommercialTestCase
         $this->assertSame(21600, $private['kpis']['billing']['actual'], '611 and 609 together');
         $this->assertSame(100.0, $private['kpis']['billing']['efficiency'], 'the target applies to the whole Private group');
 
-        foreach (['mda' => true, 'others' => false, 'all' => true] as $segment => $hasTargets) {
+        foreach (['mda', 'all'] as $segment) {
             $overview = $this->kpi()->overview($rcom, '2026-07', $segment);
-            $this->assertSame($hasTargets, $overview['has_targets'], $segment.': Government and the Total have targets, Others never');
+            $this->assertTrue($overview['has_targets'], $segment.': Government and the Total have targets');
             $row = collect($overview['districts'])->firstWhere('district_id', $this->amasaman->id);
             $this->assertNull($row['kpis']['billing']['efficiency'], $segment.': no Government value, so no Government or Total target');
             $this->assertNull($row['kpis']['billing']['target'], $segment);
@@ -192,13 +200,15 @@ class CategoryGroupsTest extends CommercialTestCase
         $this->assertSame(2000, $private['prev_month_payment']);
         $this->assertSame(500, $private['offset_payment']);
 
-        $others = $this->kpi()->district($rcom, $this->amasaman, '2026-07', 'others');
-        $breakdown = collect($others['breakdown']['blocks'])->firstWhere('segment', 'others');
-        $fee = collect($breakdown['rows'])->firstWhere('code', '651');
-        $this->assertSame(0, $fee['billing']);
-        $this->assertSame(2500, $fee['collection']);
-        $this->assertNull($fee['collection_ratio'], 'no billing, no ratio (never 0, never an error)');
-        $this->assertFalse($others['collection_partial']);
+        $this->assertNull($this->kpi()->collectionRatio(2500, 0), 'no billing, no ratio (never 0, never an error)');
+
+        // The Not counted 651 (paid GH¢ 25, billed nothing) is in no group, no breakdown and no All figure.
+        $amasaman = $this->kpi()->district($rcom, $this->amasaman, '2026-07', 'all');
+        $this->assertSame(['private', 'mda'], array_column($amasaman['breakdown']['blocks'], 'segment'));
+        $this->assertNotContains('651', array_merge(...array_map(fn ($b) => array_column($b['rows'], 'code'), $amasaman['breakdown']['blocks'])));
+        $all = $this->kpi()->overview($rcom, '2026-07', 'all')['total']['figures'];
+        $this->assertSame($private['collection'] + $this->kpi()->overview($rcom, '2026-07', 'mda')['total']['figures']['collection'], $all['collection'], 'the fee\'s GH¢ 25 is not in All');
+        $this->assertFalse($amasaman['collection_partial']);
 
         // The customer list shows Total Payments too.
         $row = collect(app(ArrearsAgeService::class)->debtors($rcom, '2026-07', 'private', null, 'all', '', 'balance_due', 'desc', 1)['rows'])->firstWhere('account_no', '100000000001');
@@ -211,13 +221,12 @@ class CategoryGroupsTest extends CommercialTestCase
         $rcom = $this->rcom();
 
         $region = $this->kpi()->breakdown($rcom, '2026-07');
-        $this->assertSame(['private', 'mda', 'others'], array_column($region['blocks'], 'segment'));
+        $this->assertSame(['private', 'mda'], array_column($region['blocks'], 'segment'), 'no OTHERS block');
         $this->assertSame(['609', '611'], array_column($region['blocks'][0]['rows'], 'code'), 'in the report\'s order (Non Residential before Domestic Metered)');
         $this->assertSame(['620', '623'], array_column($region['blocks'][1]['rows'], 'code'));
-        $this->assertSame(['651', '777'], array_column($region['blocks'][2]['rows'], 'code'));
-        $this->assertFalse($region['blocks'][2]['rows'][1]['mapped']);
-        $this->assertSame(6, $region['total']['accounts']);
-        $this->assertSame(1, $region['unmapped']);
+        $this->assertSame(4, $region['total']['accounts'], 'the total is Private + Government');
+        $this->assertSame($region['blocks'][0]['total']['billing'] + $region['blocks'][1]['total']['billing'], $region['total']['billing']);
+        $this->assertSame(0, $region['unmapped']);
 
         // A district manager sees only their own district's breakdown.
         $manager = $this->districtManager('DM001', $this->sowutuom);
@@ -229,7 +238,9 @@ class CategoryGroupsTest extends CommercialTestCase
         Livewire::actingAs($manager)->test(DistrictPage::class, ['districtId' => $this->sowutuom->id])
             ->assertSee('By category')
             ->assertSee('1st Cycle Institution (623)')
-            ->assertSee('Report total (All)')
+            ->assertSee('Total (Private + Government)')
+            ->assertSee('Sales (m3)')
+            ->assertDontSee('Volume (m3)')
             ->assertDontSee('Security Services (620)');
     }
 
@@ -340,7 +351,7 @@ class CategoryGroupsTest extends CommercialTestCase
             ->assertSee('Government (MDAs): who owes, by category')
             ->assertSee('no payment in the last 90 days');
 
-        Livewire::actingAs($rcom)->test(Overview::class)->assertSee('Government (MDAs) owe GH¢');
+        Livewire::actingAs($rcom)->test(Overview::class)->assertSee('Government (MDAs) have GH¢');
 
         // The unmapped notice is for the people who may edit the mapping only.
         Livewire::actingAs($rcom)->test(Overview::class)->assertDontSee('Categories not in a group');
