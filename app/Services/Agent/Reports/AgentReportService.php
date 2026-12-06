@@ -39,6 +39,8 @@ class AgentReportService
     /** @var array<string, class-string<ReportRenderer>> */
     public const RENDERERS = [
         'pdf' => PdfReportRenderer::class,
+        'docx' => DocxReportRenderer::class,
+        'pptx' => PptxReportRenderer::class,
     ];
 
     public function __construct(
