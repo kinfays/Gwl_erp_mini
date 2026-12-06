@@ -9,6 +9,7 @@ use App\Services\Commercial\Agent\Tools\GetArrearsSummary;
 use App\Services\Commercial\Agent\Tools\GetDistrictComparison;
 use App\Services\Commercial\Agent\Tools\GetDistrictKpis;
 use App\Services\Commercial\Agent\Tools\GetFlags;
+use App\Services\Commercial\Agent\Tools\GetForecast;
 use App\Services\Commercial\Agent\Tools\GetMyScope;
 use App\Services\Commercial\Agent\Tools\GetNrw;
 use App\Services\Commercial\Agent\Tools\GetRankings;
@@ -71,6 +72,7 @@ class CommercialAgentModule implements AgentModule
             app(GetTrends::class),
             app(GetFlags::class),
             app(GetUploadStatus::class),
+            app(GetForecast::class),
         ];
 
         if ($this->scope->seesCustomers($user)) {
@@ -97,6 +99,7 @@ About Commercial (Ghana Water Limited):
 - A route is always a district name plus a 4-digit code; the same code in another district is a different route.
 - People confined to one district see other districts only in the rankings (name, actual, target, efficiency, rank). Never suggest they can see more.
 - NRW (non-revenue water) is indicative only and has no target.
+- A forecast (get_forecast) is indicative, never a target: always say so, give its range and the months it used.
 - Start with get_my_scope when you need a district id, a region id or the uploaded months.
 TEXT;
     }
@@ -113,6 +116,7 @@ TEXT;
                 'Which districts missed their collection target last month?',
                 'How did billing and collection move over the last six months?',
                 'What should I look at first this month?',
+                'What is the indicative billing and collection outlook for the next three months?',
             ];
 
         if ($this->scope->seesCustomers($user)) {
@@ -135,6 +139,7 @@ TEXT;
             'Trends of those totals over up to 24 uploaded months',
             'Arrears totals by district, service category and days since payment, and the total of the largest debtors (holders of the customers permission only; never an account)',
             'Non-revenue water volumes per district, indicative (holders of the NRW permission only)',
+            'An indicative billing and collection forecast per district or region, worked out by the Commercial module from those totals',
             'Which months are uploaded',
             'Region, district and service category names, and route codes',
             'The questions the person types',
