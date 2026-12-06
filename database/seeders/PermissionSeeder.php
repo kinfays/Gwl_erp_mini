@@ -61,6 +61,9 @@ class PermissionSeeder extends Seeder
                 'uac.manage_permissions',
                 'uac.import_data',
                 'uac.view_audit_log',
+                // Agent platform (docs/24-agent-platform.md): the central Assistant settings page, super_admin only. Kept under
+                // `uac` on purpose: a governed module, so only a holder can grant it (RoleGrantPolicy).
+                'agent.manage',
             ],
             'assets' => [
                 'assets.view_dashboard',
@@ -174,6 +177,7 @@ class PermissionSeeder extends Seeder
                 'commercial.manage_targets',
                 'commercial.export',
                 'commercial.view_nrw',
+                'commercial.use_agent',
             ],
         ];
 
@@ -184,6 +188,8 @@ class PermissionSeeder extends Seeder
                     'distribution.record_siv' => 'Record Supply Input Volumes',
                     'commercial.upload' => 'Upload Billing Report',
                     'commercial.view_nrw', 'distribution.view_nrw' => 'View NRW',
+                    'agent.manage' => 'Manage Assistants',
+                    'commercial.use_agent' => 'Use Assistant',
                     default => Str::of($slug)
                         ->after('.')
                         ->replace('_', ' ')

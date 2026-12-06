@@ -16,10 +16,14 @@ use App\Models\Employee;
 use App\Models\MileageLog;
 use App\Observers\EmployeeObserver;
 use App\Observers\MileageLogObserver;
+use App\Services\Agent\AgentModuleRegistry;
+use App\Services\Agent\AnthropicGateway;
+use App\Services\Agent\Contracts\AgentModelGateway;
 use App\Services\Assets\Mdm\AndroidManagementClient;
 use App\Services\Assets\Mdm\AndroidManagementGateway;
 use App\Services\Assets\Mdm\GoogleOidcTokenVerifier;
 use App\Services\Assets\Mdm\IdTokenVerifier;
+use App\Services\Commercial\Agent\CommercialAgentModule;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
@@ -45,6 +49,16 @@ class AppServiceProvider extends ServiceProvider
         // Finance / Audit reminder settings: one instance per application, so a save is seen by every reader (PvBacklog, Reports).
         $this->app->singleton(\App\Services\Finance\FinanceSettings::class);
         $this->app->singleton(\App\Services\Finance\AuditSettings::class);
+
+        // Agent platform (docs/24-agent-platform.md): the registry of modules that have an assistant, and the ONE class that
+        // talks to the model API. Tests bind Tests\Support\Agent\FakeAgentGateway instead; nothing in the suite reaches the API.
+        $this->app->singleton(AgentModuleRegistry::class, function ($app) {
+            $registry = new AgentModuleRegistry;
+            $registry->register($app->make(CommercialAgentModule::class));
+
+            return $registry;
+        });
+        $this->app->bind(AgentModelGateway::class, AnthropicGateway::class);
     }
 
     

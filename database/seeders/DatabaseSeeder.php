@@ -32,6 +32,7 @@ class DatabaseSeeder extends Seeder
             DistributionRolePermissionSeeder::class,
             CommercialRolePermissionSeeder::class,
             CommercialCategoryGroupSeeder::class,
+            AgentRolePermissionSeeder::class,
             MdmStarterPolicySeeder::class,
             TransportSeeder::class,
             HolidaySeeder::class,

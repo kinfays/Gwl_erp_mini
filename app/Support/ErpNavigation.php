@@ -7,6 +7,8 @@ use App\Models\HsFirstAidKit;
 use App\Models\HsIncidentAction;
 use App\Models\Permission;
 use App\Models\User;
+use App\Services\Agent\AgentAccess;
+use App\Services\Agent\AgentModuleRegistry;
 use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\CommercialScope;
 use App\Services\Commercial\NrwService;
@@ -536,6 +538,15 @@ class ErpNavigation
                 'icon' => $this->icon('bars'),
                 'icon_name' => 'scroll-text',
                 'can' => fn (User $currentUser) => $currentUser->hasRoles('super_admin'),
+            ],
+            [
+                // The master and per-module switches of the read-only assistants (docs/24-agent-platform.md): agent.manage only.
+                'label' => 'Assistant settings',
+                'route' => 'agent.settings',
+                'active' => ['agent.settings'],
+                'icon' => $this->icon('bars'),
+                'icon_name' => 'settings',
+                'can' => fn (User $currentUser) => Route::has('agent.settings') && app(AgentAccess::class)->mayManage($currentUser),
             ],
         ];
     }
@@ -1260,6 +1271,9 @@ class ErpNavigation
             ['label' => 'Non-revenue water', 'route' => 'commercial.nrw', 'active' => ['commercial.nrw'], 'icon' => $this->icon('list'), 'icon_name' => 'droplets', 'can' => fn (User $currentUser) => NrwService::enabled() && $can('commercial.view_nrw')($currentUser)],
             // Everyone reads the targets of their reach; the RCOM and super_admin edit them on the same screen.
             ['label' => 'Monthly targets', 'route' => 'commercial.targets', 'active' => ['commercial.targets'], 'icon' => $this->icon('list'), 'icon_name' => 'target', 'can' => $can('commercial.view')],
+            // The read-only assistant (docs/24-agent-platform.md): shown to anyone who may use it, even while it is switched off
+            // (the screen then says so); the route exists only while both deploy flags are on.
+            ['label' => 'Assistant', 'route' => 'commercial.assistant', 'active' => ['commercial.assistant'], 'icon' => $this->icon('list'), 'icon_name' => 'sparkles', 'can' => fn (User $currentUser) => Route::has('commercial.assistant') && (bool) app(AgentModuleRegistry::class)->find('commercial')?->userMayUse($currentUser)],
             ['type' => 'section', 'label' => 'Regional office', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser)],
             ['label' => 'Uploads', 'route' => 'commercial.uploads', 'active' => ['commercial.uploads'], 'icon' => $this->icon('list'), 'icon_name' => 'upload', 'can' => fn (User $currentUser) => $scope->mayUpload($currentUser)],
             ['type' => 'section', 'label' => 'Settings', 'can' => fn (User $currentUser) => CategoryGroups::mayEdit($currentUser)],

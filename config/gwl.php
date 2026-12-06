@@ -142,6 +142,35 @@ return [
         ->filter(fn (array $pair) => count($pair) === 2 && $pair[0] !== '' && $pair[1] !== '')
         ->mapWithKeys(fn (array $pair) => [$pair[0] => $pair[1]])
         ->all(),
+    // Agent platform (docs/24-agent-platform.md): read-only assistants inside modules, answered by a model through
+    // Services/Agent/AnthropicGateway. These are DEPLOY settings only. Whether an assistant runs is decided at runtime by the
+    // super_admin switches in the agent_switches table (Services/Agent/AgentAccess), never by config; everything is off after
+    // the migration. When agent_enabled is false the routes, sidebar entries and screens do not exist at all.
+    'agent_enabled' => (bool) env('GWL_AGENT_ENABLED', false),
+    'agent_model' => (string) env('GWL_AGENT_MODEL', 'claude-sonnet-5-5'),
+    // The model API key. Never logged, never put in an exception message, never sent anywhere but the model API.
+    'agent_api_key' => env('GWL_AGENT_API_KEY'),
+    // One model call (HTTP timeout) and one whole run (all steps together), in seconds.
+    'agent_timeout_seconds' => (int) env('GWL_AGENT_TIMEOUT_SECONDS', 90),
+    'agent_run_timeout_seconds' => (int) env('GWL_AGENT_RUN_TIMEOUT_SECONDS', 240),
+    // Most tool calls one run may make, longest question accepted, most tokens one model answer may use.
+    'agent_max_steps' => (int) env('GWL_AGENT_MAX_STEPS', 8),
+    'agent_max_input_chars' => (int) env('GWL_AGENT_MAX_INPUT_CHARS', 2000),
+    'agent_max_output_tokens' => (int) env('GWL_AGENT_MAX_OUTPUT_TOKENS', 8000),
+    // Questions one person may send per minute (all modules together).
+    'agent_rate_limit_per_minute' => (int) env('GWL_AGENT_RATE_LIMIT_PER_MINUTE', 6),
+    // Conversations are deleted this many days after their last message (php artisan agent:prune, daily).
+    'agent_retention_days' => (int) env('GWL_AGENT_RETENTION_DAYS', 30),
+    // Prepared report files are deleted this many minutes after they are made (php artisan agent:prune).
+    'agent_file_ttl_minutes' => (int) env('GWL_AGENT_FILE_TTL_MINUTES', 60),
+    // When the model declines a request for policy reasons, let the API retry it on its default fallback model (beta).
+    'agent_fallbacks' => (bool) env('GWL_AGENT_FALLBACKS', true),
+    // Commercial assistant (docs/24-agent-platform.md, Commercial section): its own deploy flag on top of agent_enabled
+    // and commercial_module_enabled; the most debtor rows a report table may hold; the fewest live monthly uploads the
+    // revenue forecast (Services/Commercial/RevenueForecastService) needs before it gives a number.
+    'commercial_agent_enabled' => (bool) env('GWL_COMMERCIAL_AGENT_ENABLED', false),
+    'commercial_agent_debtor_rows_max' => (int) env('GWL_COMMERCIAL_AGENT_DEBTOR_ROWS_MAX', 10),
+    'commercial_forecast_min_months' => (int) env('GWL_COMMERCIAL_FORECAST_MIN_MONTHS', 6),
     // Finance and Audit (payment vouchers prepared by Finance, acknowledged by Audit; docs/20-module-finance-audit.md): ONE flag
     // for both modules. Off by default; when off the routes don't register and both modules are hidden from navigation.
     'finance_audit_enabled' => (bool) env('GWL_FINANCE_AUDIT_ENABLED', false),

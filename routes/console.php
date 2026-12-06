@@ -216,6 +216,10 @@ if (config('gwl.health_safety_module_enabled')) {
     Schedule::command('health-safety:send-alerts --group=all')->dailyAt('06:30')->withoutOverlapping();
 }
 
+// Agent platform (docs/24-agent-platform.md): conversations, run counters and report files past their retention. Scheduled
+// WHATEVER the flags and switches say, so switching the assistant off never strands stored text (needs the scheduler).
+Schedule::command('agent:prune')->dailyAt('03:40')->withoutOverlapping();
+
 // Commercial (docs/23-module-commercial.md): retention of customer rows (gwl.commercial_customer_months_keep months), stale
 // unpublished uploads and staged billing files. Scheduled only while the module is on; it needs the scheduler. Reading an
 // uploaded file is a queued job (ProcessBillingUpload), so a queue worker is needed too.

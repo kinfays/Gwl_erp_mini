@@ -16,6 +16,22 @@ class InsightService
     public function __construct(protected CommercialScope $scope) {}
 
     /**
+     * "Things to look at" of one month as the Overview shows them: the overview of the group on screen (passed in when the
+     * caller already has it), the MDAs line and the NRW lines. The Overview screen and the Commercial assistant both call it,
+     * so the composition is written once.
+     *
+     * @return list<array{tone: string, text: string, route: string, params: array}>
+     */
+    public function forOverview(User $user, string $month, string $segment, int|string|null $region = null, ?array $overview = null): array
+    {
+        $kpi = app(CommercialKpiService::class);
+        $overview ??= $kpi->overview($user, $month, $segment, $region);
+        $mda = $kpi->overview($user, $month, Vocabulary::MDA, $region);
+
+        return $this->thingsToLookAt($user, $overview, $mda, app(NrwService::class)->insights($user, $month, $region));
+    }
+
+    /**
      * $nrw: the NRW lines of the month, already worded by NrwService::insights() (it decides whether the viewer gets any).
      *
      * @return list<array{tone: string, text: string, route: string, params: array}>

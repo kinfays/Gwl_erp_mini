@@ -12,7 +12,6 @@ use App\Services\Commercial\CommercialKpiService;
 use App\Services\Commercial\DashboardService;
 use App\Services\Commercial\FactReader;
 use App\Services\Commercial\InsightService;
-use App\Services\Commercial\NrwService;
 use App\Services\Commercial\Vocabulary;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -138,8 +137,6 @@ class Overview extends Component
         $insights = app(InsightService::class);
         $context = $this->monthContext();
         $overview = $context['month'] ? $kpi->overview($this->actor(), $context['month'], $this->segment, $this->regionId) : null;
-        // The MDAs line of "Things to look at" (they owe a lot and pay little), whatever group is on screen.
-        $mda = $context['month'] ? $kpi->overview($this->actor(), $context['month'], Vocabulary::MDA, $this->regionId) : null;
         $uploadId = $context['month'] && $context['region_id'] ? (app(FactReader::class)->liveMonths($context['region_id'])[$context['month']] ?? null) : null;
 
         return view('livewire.commercial.overview', [
@@ -148,7 +145,8 @@ class Overview extends Component
             'context' => $context,
             'months' => $context['months'],
             'overview' => $overview,
-            'insights' => $overview ? $insights->thingsToLookAt($this->actor(), $overview, $mda, app(NrwService::class)->insights($this->actor(), $context['month'], $this->regionId)) : [],
+            // The MDAs and NRW lines are added by forOverview(), whatever group is on screen.
+            'insights' => $overview ? $insights->forOverview($this->actor(), $context['month'], $this->segment, $this->regionId, $overview) : [],
             // Only the people who may edit the mapping are told about categories that are not in it.
             'unmapped' => $uploadId && CategoryGroups::mayEdit($this->actor()) ? CategoryGroups::unmappedIn([$uploadId]) : [],
             'kpi' => $kpi,

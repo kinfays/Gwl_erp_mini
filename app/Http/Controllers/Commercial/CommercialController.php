@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Commercial;
 use App\Http\Controllers\Concerns\EnforcesModuleAccess;
 use App\Http\Controllers\Controller;
 use App\Models\Permission;
+use App\Services\Agent\AgentModuleRegistry;
 use App\Services\Commercial\CategoryGroups;
 use App\Services\Commercial\CommercialScope;
 use Illuminate\Http\RedirectResponse;
@@ -110,6 +111,18 @@ class CommercialController extends Controller
         abort_unless(CategoryGroups::mayEdit($request->user()), 403, 'Only the system administrator changes the category groups.');
 
         return view('commercial.page', ['screen' => 'commercial.category-groups-screen', 'title' => 'Commercial: category groups']);
+    }
+
+    /**
+     * The read-only Commercial assistant (docs/24-agent-platform.md). The route exists only while gwl.agent_enabled and
+     * gwl.commercial_agent_enabled are on; whether it is switched on is AgentAccess's (the screen says when it is off).
+     */
+    public function assistant(Request $request, AgentModuleRegistry $modules): View
+    {
+        $this->enforceCommercial($request);
+        abort_unless((bool) $modules->find('commercial')?->userMayUse($request->user()), 403);
+
+        return view('commercial.page', ['screen' => 'agent.assistant', 'title' => 'Commercial: assistant', 'params' => ['module' => 'commercial']]);
     }
 
     protected function enforceCommercial(Request $request): void

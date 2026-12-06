@@ -523,6 +523,41 @@ class ArrearsAgeService
         return $a;
     }
 
+    /**
+     * How concentrated the month's arrears are: the Total Arrears of the $n largest debtors and their share of everyone's
+     * (same reach, group and district filter as the "Everyone who owes" list). Totals and a share only, never an account.
+     * Used by the Commercial assistant (docs/24-agent-platform.md).
+     *
+     * @return array{uploaded: bool, n: int, owing: int, owed: int, top_owed: int, share: float|null}
+     */
+    public function topShare(User $user, string $month, string $segment, ?int $districtId, int $n, int|string|null $region = null): array
+    {
+        $n = max(1, $n);
+        $context = $this->context($user, $month, $region);
+
+        if (! $context['upload_id']) {
+            return ['uploaded' => false, 'n' => $n, 'owing' => 0, 'owed' => 0, 'top_owed' => 0, 'share' => null];
+        }
+
+        $query = $this->listQuery($user, $context, $segment, $districtId, 'all', '');
+        $owed = (int) (clone $query)->sum('com_customer_months.balance_due');
+        $owing = (clone $query)->count();
+        $top = (int) DB::query()->fromSub(
+            (clone $query)->toBase()->select('com_customer_months.balance_due')
+                ->orderByDesc('com_customer_months.balance_due')->orderBy('com_customer_months.account_no')->limit($n),
+            'top_debtors'
+        )->sum('balance_due');
+
+        return [
+            'uploaded' => true,
+            'n' => $n,
+            'owing' => $owing,
+            'owed' => $owed,
+            'top_owed' => $top,
+            'share' => app(CommercialKpiService::class)->share($top, $owed),
+        ];
+    }
+
     // ------------------------------------------------------------------ one account
 
     /**

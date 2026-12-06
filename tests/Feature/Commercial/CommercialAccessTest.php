@@ -17,9 +17,10 @@ class CommercialAccessTest extends CommercialTestCase
     {
         $expected = [
             // commercial.view_nrw: migration 2026_11_29_000002_seed_nrw_permissions (NRW, read-only).
-            'regional_commercial_manager' => ['commercial.export', 'commercial.manage_targets', 'commercial.upload', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
-            'commercial_officer' => ['commercial.export', 'commercial.upload', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
-            'district_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
+            // commercial.use_agent: migration 2026_12_06_000002_seed_agent_permissions (the assistant, read-only).
+            'regional_commercial_manager' => ['commercial.export', 'commercial.manage_targets', 'commercial.upload', 'commercial.use_agent', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
+            'commercial_officer' => ['commercial.export', 'commercial.upload', 'commercial.use_agent', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
+            'district_manager' => ['commercial.use_agent', 'commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
         ];
 
         foreach ($expected as $name => $permissions) {

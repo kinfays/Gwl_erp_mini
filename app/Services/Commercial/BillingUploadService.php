@@ -1377,6 +1377,49 @@ class BillingUploadService
     // ================================================================== retention
 
     /**
+     * Read only: which months of the region on screen are live, which months between the first and the latest are missing,
+     * whether last calendar month is live yet and which live months have a partial collection (read before the payment parts
+     * were kept). No deadline is invented: there is none in the module. Reach through CommercialScope::regionFor().
+     *
+     * @return array{region_id: int|null, live_months: list<string>, latest_month: string|null, missing_months: list<string>, last_calendar_month: string, last_calendar_month_live: bool, partial_collection_months: list<string>}
+     */
+    public function statusFor(User $user, int|string|null $region = null): array
+    {
+        $regionId = $this->scope->regionFor($user, $region);
+        $lastCalendar = now()->startOfMonth()->subMonth()->format('Y-m');
+        $live = $regionId ? app(FactReader::class)->liveMonths($regionId) : [];
+        $months = array_keys($live);
+        $missing = [];
+
+        if ($months !== []) {
+            $cursor = Period::fromKey(end($months));
+            $latest = Period::fromKey($months[0]);
+
+            while ($cursor->lt($latest)) {
+                $key = $cursor->format('Y-m');
+
+                if (! isset($live[$key])) {
+                    $missing[] = $key;
+                }
+
+                $cursor = $cursor->addMonth();
+            }
+        }
+
+        $partial = array_flip(app(FactReader::class)->partialUploads(array_values($live)));
+
+        return [
+            'region_id' => $regionId,
+            'live_months' => $months,
+            'latest_month' => $months[0] ?? null,
+            'missing_months' => $missing,
+            'last_calendar_month' => $lastCalendar,
+            'last_calendar_month_live' => isset($live[$lastCalendar]),
+            'partial_collection_months' => array_values(array_keys(array_filter($live, fn (int $id) => isset($partial[$id])))),
+        ];
+    }
+
+    /**
      * The retention rules (php artisan commercial:prune-customers): customer rows of live uploads older than
      * `gwl.commercial_customer_months_keep` months (facts are kept for ever), checked uploads nobody published after
      * `gwl.commercial_pending_keep_days`, and staged files older than `gwl.commercial_staged_file_hours`.

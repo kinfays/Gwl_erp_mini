@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Agent\AgentSettingsController;
 use App\Http\Controllers\Api\AndroidManagementWebhookController;
 use App\Http\Controllers\Assets\AssetAuditExportController;
 use App\Http\Controllers\Assets\AssetImportController;
@@ -106,6 +107,13 @@ Route::middleware(['auth', 'active', 'module:uac', 'role:admin,super_admin,ict_t
             Route::get('/audit-log', [UacController::class, 'auditLog'])->name('audit-log');
         });
     });
+
+if (config('gwl.agent_enabled')) {
+    // Assistant settings (docs/24-agent-platform.md): the master and per-module switches, agent.manage (super_admin) only.
+    Route::get('/assistant-settings', AgentSettingsController::class)
+        ->middleware(['auth', 'active', 'permission:agent.manage'])
+        ->name('agent.settings');
+}
 
 Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
@@ -649,6 +657,10 @@ if (config('gwl.commercial_module_enabled')) {
                 ->middleware(['permission:commercial.export', 'throttle:30,1'])
                 ->name('export');
             Route::get('/targets', [CommercialController::class, 'targets'])->middleware('permission:commercial.view')->name('targets');
+            // The read-only assistant (docs/24-agent-platform.md): only while the platform and the Commercial assistant are deployed.
+            if (config('gwl.agent_enabled') && config('gwl.commercial_agent_enabled')) {
+                Route::get('/assistant', [CommercialController::class, 'assistant'])->middleware('permission:commercial.use_agent')->name('assistant');
+            }
             // Non-revenue water (NrwService): only when the Distribution module is on too (supplied comes from its SIV).
             if (config('gwl.distribution_module_enabled')) {
                 Route::get('/nrw', [CommercialController::class, 'nrw'])->middleware('permission:commercial.view_nrw')->name('nrw');

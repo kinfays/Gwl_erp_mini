@@ -14,15 +14,17 @@ use Illuminate\Database\Seeder;
  *  - commercial_officer: view, view_customers, upload, export (what they may do depends on where they are based: CommercialScope);
  *  - district_manager: view and view_customers, read-only, their own district.
  *  - commercial.view_nrw (migration 2026_11_29_000002_seed_nrw_permissions): all four roles, read-only.
+ *  - commercial.use_agent (migration 2026_12_06_000002_seed_agent_permissions): all four roles; the assistant reads only
+ *    what CommercialScope already lets the person read (docs/24-agent-platform.md).
  * Nobody else holds any.
  */
 class CommercialRolePermissionSeeder extends Seeder
 {
     public const GRANTS = [
-        'super_admin' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export', 'commercial.view_nrw'],
-        'regional_commercial_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export', 'commercial.view_nrw'],
-        'commercial_officer' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.export', 'commercial.view_nrw'],
-        'district_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.view_nrw'],
+        'super_admin' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export', 'commercial.view_nrw', 'commercial.use_agent'],
+        'regional_commercial_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.manage_targets', 'commercial.export', 'commercial.view_nrw', 'commercial.use_agent'],
+        'commercial_officer' => ['commercial.view', 'commercial.view_customers', 'commercial.upload', 'commercial.export', 'commercial.view_nrw', 'commercial.use_agent'],
+        'district_manager' => ['commercial.view', 'commercial.view_customers', 'commercial.view_nrw', 'commercial.use_agent'],
     ];
 
     public function run(): void

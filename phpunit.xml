@@ -52,5 +52,8 @@
         <env name="GWL_DISTRIBUTION_HEAD_OFFICE_READS_REGIONS" value="false"/>
         <env name="GWL_COMMERCIAL_MODULE_ENABLED" value="true"/>
         <env name="GWL_COMMERCIAL_HEAD_OFFICE_READS_REGIONS" value="false"/>
+        <env name="GWL_AGENT_ENABLED" value="true"/>
+        <env name="GWL_COMMERCIAL_AGENT_ENABLED" value="true"/>
+        <env name="GWL_AGENT_API_KEY" value=""/>
     </php>
 </phpunit>
