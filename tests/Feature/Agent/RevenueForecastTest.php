@@ -7,6 +7,7 @@ use App\Services\Commercial\Agent\Tools\GetForecast;
 use App\Services\Commercial\RevenueForecastService;
 use App\Services\Commercial\Vocabulary;
 use DateTimeImmutable;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\Commercial\BillingWorkbook;
 
 /** RevenueForecastService (the only forecast), its tool and the back-test command. */
@@ -82,7 +83,7 @@ class RevenueForecastTest extends AgentTestCase
         $this->assertSame('August 2026', $result['billing']['forecast'][0]['month']);
         $this->assertStringStartsWith('GH¢ ', $result['billing']['forecast'][0]['forecast']);
 
-        $this->expectException(\Symfony\Component\HttpKernel\Exception\HttpException::class);
+        $this->expectException(HttpException::class);
         app(GetForecast::class)->run($manager, ['district_id' => $this->darkuman->id]);
     }
 

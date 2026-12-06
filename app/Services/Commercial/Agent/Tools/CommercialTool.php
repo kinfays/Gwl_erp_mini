@@ -75,8 +75,11 @@ abstract class CommercialTool implements AgentTool
 
     // ------------------------------------------------------------------ reach
 
-    /** A district inside the person's reach, or 404 (never a widening: CommercialScope decides). */
-    protected function district(User $user, int|string|null $id): ?District
+    /**
+     * A district inside the person's reach, or 404 (never a widening: CommercialScope decides). Public because the report slots
+     * (Commercial\Agent\Slots) use the same rule.
+     */
+    public function district(User $user, int|string|null $id): ?District
     {
         if (! $id) {
             return null;
@@ -94,7 +97,7 @@ abstract class CommercialTool implements AgentTool
      *
      * @return array{region_id: int|null, region_name: string|null, months: list<string>, month: string|null, note: string|null}
      */
-    protected function where(User $user, array $arguments, ?District $district = null): array
+    public function where(User $user, array $arguments, ?District $district = null): array
     {
         $context = $this->kpi->context($user, $district?->region_id ?? ($arguments['region_id'] ?? null));
         $asked = $arguments['month'] ?? null;

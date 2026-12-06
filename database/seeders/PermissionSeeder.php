@@ -178,6 +178,7 @@ class PermissionSeeder extends Seeder
                 'commercial.export',
                 'commercial.view_nrw',
                 'commercial.use_agent',
+                'commercial.view_customer_details',
             ],
         ];
 
@@ -190,6 +191,7 @@ class PermissionSeeder extends Seeder
                     'commercial.view_nrw', 'distribution.view_nrw' => 'View NRW',
                     'agent.manage' => 'Manage Assistants',
                     'commercial.use_agent' => 'Use Assistant',
+                    'commercial.view_customer_details' => 'View Customer Details In Reports',
                     default => Str::of($slug)
                         ->after('.')
                         ->replace('_', ' ')

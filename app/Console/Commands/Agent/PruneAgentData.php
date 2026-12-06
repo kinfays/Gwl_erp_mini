@@ -21,10 +21,11 @@ class PruneAgentData extends Command
         $result = $retention->prune();
 
         $this->info(sprintf(
-            'Deleted %d conversations and %d run records; closed %d unfinished runs.',
+            'Deleted %d conversations and %d run records; closed %d unfinished runs; removed %d report files.',
             $result['conversations'],
             $result['runs'],
             $result['stale_runs'],
+            $result['files'],
         ));
 
         return self::SUCCESS;

@@ -48,9 +48,10 @@ interface AgentModule
     public function dataCategories(): array;
 
     /**
-     * The report slots this module offers (docs/24-agent-platform.md, Reports); empty is fine.
+     * The report slots this module offers (docs/24-agent-platform.md, Reports); empty means no prepare_report tool. A slot
+     * the person may not use is filtered out by DocumentSlot::availableTo().
      *
-     * @return array<string, mixed>
+     * @return list<DocumentSlot>
      */
     public function documentSlots(): array;
 }

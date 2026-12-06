@@ -5,6 +5,15 @@ namespace App\Services\Commercial\Agent;
 use App\Models\Permission;
 use App\Models\User;
 use App\Services\Agent\Contracts\AgentModule;
+use App\Services\Commercial\Agent\Slots\ArrearsByAgeChart;
+use App\Services\Commercial\Agent\Slots\BillingVsCollectionChart;
+use App\Services\Commercial\Agent\Slots\CategoryBreakdownTable;
+use App\Services\Commercial\Agent\Slots\DistrictKpisTable;
+use App\Services\Commercial\Agent\Slots\EfficiencyByDistrictChart;
+use App\Services\Commercial\Agent\Slots\ForecastTable;
+use App\Services\Commercial\Agent\Slots\KpiCards;
+use App\Services\Commercial\Agent\Slots\RoutesNeedingAttentionTable;
+use App\Services\Commercial\Agent\Slots\TopPrivateDebtorsTable;
 use App\Services\Commercial\Agent\Tools\GetArrearsSummary;
 use App\Services\Commercial\Agent\Tools\GetDistrictComparison;
 use App\Services\Commercial\Agent\Tools\GetDistrictKpis;
@@ -100,6 +109,7 @@ About Commercial (Ghana Water Limited):
 - People confined to one district see other districts only in the rankings (name, actual, target, efficiency, rank). Never suggest they can see more.
 - NRW (non-revenue water) is indicative only and has no target.
 - A forecast (get_forecast) is indicative, never a target: always say so, give its range and the months it used.
+- For a report, a document or a file, use prepare_report: you write the headings and short text, the server fills in the figures, tables and charts. Customer details go into the file only.
 - Start with get_my_scope when you need a district id, a region id or the uploaded months.
 TEXT;
     }
@@ -140,14 +150,26 @@ TEXT;
             'Arrears totals by district, service category and days since payment, and the total of the largest debtors (holders of the customers permission only; never an account)',
             'Non-revenue water volumes per district, indicative (holders of the NRW permission only)',
             'An indicative billing and collection forecast per district or region, worked out by the Commercial module from those totals',
+            'For a report file: its outline (headings, the titles of its tables and charts and how many rows each has); never the rows themselves',
             'Which months are uploaded',
             'Region, district and service category names, and route codes',
             'The questions the person types',
         ];
     }
 
+    /** The report slots (docs/24-agent-platform.md, Reports); each one decides who may use it (DocumentSlot::availableTo()). */
     public function documentSlots(): array
     {
-        return [];
+        return [
+            app(KpiCards::class),
+            app(BillingVsCollectionChart::class),
+            app(EfficiencyByDistrictChart::class),
+            app(ArrearsByAgeChart::class),
+            app(DistrictKpisTable::class),
+            app(RoutesNeedingAttentionTable::class),
+            app(CategoryBreakdownTable::class),
+            app(ForecastTable::class),
+            app(TopPrivateDebtorsTable::class),
+        ];
     }
 }

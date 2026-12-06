@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Agent\AgentFileController;
 use App\Http\Controllers\Agent\AgentSettingsController;
 use App\Http\Controllers\Api\AndroidManagementWebhookController;
 use App\Http\Controllers\Assets\AssetAuditExportController;
@@ -113,6 +114,12 @@ if (config('gwl.agent_enabled')) {
     Route::get('/assistant-settings', AgentSettingsController::class)
         ->middleware(['auth', 'active', 'permission:agent.manage'])
         ->name('agent.settings');
+
+    // The one download of an assistant report file (docs/24-agent-platform.md, Reports): signed, owner only, once.
+    Route::get('/assistant/files/{file}', AgentFileController::class)
+        ->middleware(['auth', 'active', 'signed', 'throttle:30,1'])
+        ->whereNumber('file')
+        ->name('agent.files.download');
 }
 
 Route::middleware(['auth', 'active'])->group(function () {

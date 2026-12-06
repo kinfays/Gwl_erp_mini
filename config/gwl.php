@@ -163,6 +163,8 @@ return [
     'agent_retention_days' => (int) env('GWL_AGENT_RETENTION_DAYS', 30),
     // Prepared report files are deleted this many minutes after they are made (php artisan agent:prune).
     'agent_file_ttl_minutes' => (int) env('GWL_AGENT_FILE_TTL_MINUTES', 60),
+    // Whether assistants may prepare report files (prepare_report, docs/24-agent-platform.md, Reports). Off = answers only.
+    'agent_reports_enabled' => (bool) env('GWL_AGENT_REPORTS_ENABLED', true),
     // When the model declines a request for policy reasons, let the API retry it on its default fallback model (beta).
     'agent_fallbacks' => (bool) env('GWL_AGENT_FALLBACKS', true),
     // Commercial assistant (docs/24-agent-platform.md, Commercial section): its own deploy flag on top of agent_enabled

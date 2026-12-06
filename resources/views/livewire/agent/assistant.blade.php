@@ -45,6 +45,40 @@
                             <li class="{{ $message->role === 'user' ? 'agent-msg agent-msg-user' : 'agent-msg agent-msg-assistant' }}">
                                 <p class="ui-label">{{ $message->role === 'user' ? 'You' : 'Assistant' }}</p>
                                 <div class="agent-msg-body">{!! nl2br(e($message->body)) !!}</div>
+
+                                @foreach ($files->get($message->id, []) as $file)
+                                    {{-- A report the assistant prepared: outline only; the file is made when the owner asks. --}}
+                                    <div class="agent-file mt-3 rounded-lg border p-3" wire:key="agent-file-{{ $file->id }}">
+                                        <p class="font-semibold">{{ $file->preview['title'] ?? 'Report' }} <x-ui.badge>{{ strtoupper($file->format) }}</x-ui.badge></p>
+                                        <ul class="mt-1 text-sm">
+                                            @foreach ($file->preview['outline'] ?? [] as $section)
+                                                <li>
+                                                    <strong>{{ $section['heading'] }}</strong>:
+                                                    {{ collect($section['blocks'])->map(fn ($b) => $b['kind'] === 'text' ? 'text' : $b['title'].' ('.number_format($b['rows']).' rows)')->implode('; ') }}
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                        @if (! empty($file->preview['warnings']))
+                                            <x-ui.alert tone="warning" class="mt-2">
+                                                @foreach ($file->preview['warnings'] as $warning)
+                                                    <p>{{ $warning }}</p>
+                                                @endforeach
+                                            </x-ui.alert>
+                                        @endif
+                                        @error('file.'.$file->id) <p class="text-sm text-red-700 mt-2">{{ $message }}</p> @enderror
+                                        <div class="mt-2">
+                                            @if (isset($downloadUrls[$file->id]))
+                                                <a href="{{ $downloadUrls[$file->id] }}" class="btn btn-primary btn-sm">Download (once, until {{ $file->expires_at->format('H:i') }})</a>
+                                            @elseif ($file->status === \App\Models\AgentFile::PREVIEW && ! $file->isExpired() && $on)
+                                                <x-ui.button size="sm" wire:click="createFile({{ $file->id }})" wire:loading.attr="disabled">Create file</x-ui.button>
+                                            @elseif ($file->status === \App\Models\AgentFile::DOWNLOADED)
+                                                <span class="cell-muted">Downloaded. Ask again for a new copy.</span>
+                                            @else
+                                                <span class="cell-muted">Expired. Ask the assistant to prepare it again.</span>
+                                            @endif
+                                        </div>
+                                    </div>
+                                @endforeach
                             </li>
                         @endforeach
                         @if ($working)

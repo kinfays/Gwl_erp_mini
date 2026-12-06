@@ -245,7 +245,8 @@ class CommercialAgentToolsTest extends AgentTestCase
         $this->assertStringContainsString($injection, $this->toolResultText());
         foreach ($this->gateway->requests as $request) {
             foreach (array_column($request['tools'], 'name') as $name) {
-                $this->assertStringStartsWith('get_', $name);
+                // Read tools only, plus the platform's report tool (it stores a preview for the person; it changes no data).
+                $this->assertTrue(str_starts_with($name, 'get_') || $name === 'prepare_report', $name);
             }
             $this->assertStringNotContainsString($injection, $request['system'][0]['text']);
         }

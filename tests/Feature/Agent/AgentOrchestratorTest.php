@@ -52,9 +52,11 @@ class AgentOrchestratorTest extends AgentTestCase
         $this->assertSame([['role' => 'user', 'content' => 'How did billing go in July?']], $first['messages']);
         $names = array_column($first['tools'], 'name');
         $this->assertContains('get_my_scope', $names);
+        // Read tools, plus the platform's report tool (it stores a preview for the person and changes no data).
         foreach ($names as $name) {
-            $this->assertStringStartsWith('get_', $name);
+            $this->assertTrue(str_starts_with($name, 'get_') || $name === 'prepare_report', $name);
         }
+        $this->assertContains('prepare_report', $names);
 
         // The tool's result went back as data, with the figures written by the module (no pesewas).
         $result = array_values($this->gateway->toolResults())[0];

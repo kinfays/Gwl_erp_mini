@@ -3,13 +3,16 @@
 namespace App\Livewire\Agent;
 
 use App\Models\AgentConversation;
+use App\Models\AgentFile;
 use App\Models\AgentRun;
 use App\Models\User;
 use App\Services\Agent\AgentAccess;
 use App\Services\Agent\AgentModuleRegistry;
 use App\Services\Agent\AgentOrchestrator;
+use App\Services\Agent\Reports\AgentReportService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 
@@ -65,6 +68,24 @@ class Assistant extends Component
         $this->question = '';
     }
 
+    /**
+     * The owner makes the file of a report the assistant previewed (docs/24-agent-platform.md, Reports). AgentReportService
+     * checks the owner (404), AgentAccess (403) and the preview again, resolves every part for the person now and writes one
+     * audit row; the screen then shows the one-use download link.
+     */
+    public function createFile(int $id, AgentReportService $reports): void
+    {
+        abort_unless($this->access()->allows($this->actor(), $this->module), 403, self::OFF_NOTICE);
+        $file = AgentFile::query()->whereKey($id)->where('user_id', $this->actor()->id)->where('module', $this->module)->first();
+        abort_unless($file, 404);
+
+        try {
+            $reports->generate($this->actor(), $file->id);
+        } catch (ValidationException $exception) {
+            $this->addError('file.'.$file->id, $exception->validator->errors()->first());
+        }
+    }
+
     /** The owner deletes a conversation (and its messages); an answer still being worked out on it is cancelled first. */
     public function deleteConversation(int $id): void
     {
@@ -73,6 +94,8 @@ class Assistant extends Component
         DB::transaction(function () use ($conversation) {
             AgentRun::query()->where('conversation_id', $conversation->id)->whereIn('status', AgentRun::WORKING)
                 ->update(['status' => AgentRun::CANCELLED, 'end_code' => 'deleted', 'finished_at' => now()]);
+            // Report files of the conversation go first (the rows and the files on disk).
+            app(AgentReportService::class)->forget(AgentFile::query()->where('conversation_id', $conversation->id));
             $conversation->delete();
         });
 
@@ -90,6 +113,10 @@ class Assistant extends Component
             $this->conversationId = null;
         }
 
+        $files = $conversation
+            ? AgentFile::query()->where('conversation_id', $conversation->id)->where('user_id', $this->actor()->id)->whereNotNull('message_id')->orderBy('id')->get()
+            : collect();
+        $reports = app(AgentReportService::class);
         $latestRun = $conversation ? AgentRun::query()->where('conversation_id', $conversation->id)->latest('id')->first() : null;
 
         return view('livewire.agent.assistant', [
@@ -99,6 +126,8 @@ class Assistant extends Component
             'conversations' => $this->owned()->orderByDesc('last_message_at')->orderByDesc('id')->limit(30)->get(['id', 'last_message_at', 'created_at']),
             'conversation' => $conversation,
             'messages' => $conversation ? $conversation->messages()->get(['id', 'role', 'body', 'created_at']) : collect(),
+            'files' => $files->groupBy('message_id'),
+            'downloadUrls' => $on ? $files->mapWithKeys(fn (AgentFile $file) => [$file->id => $reports->downloadUrl($file)])->filter()->all() : [],
             'working' => $on && $latestRun?->isWorking(),
             'cancelled' => $latestRun?->status === AgentRun::CANCELLED,
             'suggestions' => $on ? $this->suggestions() : [],

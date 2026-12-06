@@ -3,7 +3,9 @@
 namespace App\Services\Agent;
 
 use App\Models\AgentConversation;
+use App\Models\AgentFile;
 use App\Models\AgentRun;
+use App\Services\Agent\Reports\AgentReportService;
 
 /**
  * What the agent platform keeps and for how long (docs/24-agent-platform.md, "Storage"): conversations and their messages
@@ -13,7 +15,9 @@ use App\Models\AgentRun;
  */
 class AgentRetention
 {
-    /** @return array{conversations: int, runs: int, stale_runs: int} */
+    public function __construct(protected AgentReportService $reports) {}
+
+    /** @return array{conversations: int, runs: int, stale_runs: int, files: int} */
     public function prune(): array
     {
         $cutoff = now()->subDays(max(1, (int) config('gwl.agent_retention_days', 30)));
@@ -30,11 +34,16 @@ class AgentRetention
             ->select('id')
             ->chunkById(500, function ($chunk) use (&$conversations) {
                 // Messages go with their conversation (cascade); runs keep their counters with conversation_id NULL.
+                // Report files go first: their rows AND the files on disk.
+                $this->reports->forget(AgentFile::query()->whereIn('conversation_id', $chunk->pluck('id')));
                 $conversations += AgentConversation::query()->whereKey($chunk->pluck('id'))->delete();
             });
 
         $runs = AgentRun::query()->whereNotIn('status', AgentRun::WORKING)->where('created_at', '<', $cutoff)->delete();
 
-        return ['conversations' => $conversations, 'runs' => $runs, 'stale_runs' => $stale];
+        // Report files past gwl.agent_file_ttl_minutes, and any file on disk that no row owns.
+        $files = $this->reports->prune();
+
+        return ['conversations' => $conversations, 'runs' => $runs, 'stale_runs' => $stale, 'files' => $files['expired'] + $files['orphans']];
     }
 }

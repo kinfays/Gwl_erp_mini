@@ -4,12 +4,15 @@ namespace App\Services\Agent;
 
 use App\Jobs\Agent\RunAgentTurn;
 use App\Models\AgentConversation;
+use App\Models\AgentFile;
 use App\Models\AgentMessage;
 use App\Models\AgentRun;
 use App\Models\User;
 use App\Services\Agent\Contracts\AgentModelGateway;
 use App\Services\Agent\Contracts\AgentModule;
 use App\Services\Agent\Contracts\AgentTool;
+use App\Services\Agent\Reports\AgentReportService;
+use App\Services\Agent\Reports\PrepareReportTool;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -49,6 +52,7 @@ class AgentOrchestrator
         protected AgentModelGateway $gateway,
         protected AgentPayloadGuard $guard,
         protected SystemPrompt $prompt,
+        protected AgentReportService $reports,
     ) {}
 
     public static function rateKey(User $user): string
@@ -135,6 +139,11 @@ class AgentOrchestrator
 
         /** @var array<string, AgentTool> $tools */
         $tools = collect($module->tools($user))->keyBy(fn (AgentTool $tool) => $tool->name())->all();
+
+        // The platform's report tool, for a module that offers document slots (docs/24-agent-platform.md, Reports).
+        if ($this->reports->enabled($module) && $this->reports->slotsFor($module, $user) !== []) {
+            $tools['prepare_report'] = new PrepareReportTool($module, $run, $user, $this->reports);
+        }
         $request = [
             'system' => $this->prompt->blocks($module),
             'messages' => $this->history($run->conversation),
@@ -341,11 +350,13 @@ class AgentOrchestrator
                 return;
             }
 
-            $run->conversation->messages()->create([
+            $message = $run->conversation->messages()->create([
                 'role' => AgentMessage::ASSISTANT,
                 'body' => $text,
                 'tool_calls' => $state['calls'] !== [] ? $state['calls'] : null,
             ]);
+            // A report previewed during this run is shown under this answer.
+            AgentFile::query()->where('run_id', $run->id)->whereNull('message_id')->update(['message_id' => $message->id]);
             $run->conversation->forceFill(['last_message_at' => now()])->save();
             $this->counters($run, $state, $startedAt, $status, $code);
         });
