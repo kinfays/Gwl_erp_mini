@@ -756,3 +756,18 @@ SAME `BreakdownService` payload; `CommercialExportService::balances()` / `balanc
   `DashboardChartSvg` (`bars()` for A and D, `doughnut()` for B, `columns()` for C) printing the payload's own value strings.
 - One audit row `commercial.export_balances_{format}`: month, group, region id, district id and the row count of each table.
   Never a name, an account number, a route or an amount.
+
+## 16. Assistant and revenue forecast (added 6 Dec 2026)
+
+The read-only Commercial assistant (Commercial > Assistant, `commercial.use_agent`) and its report files are described in
+`docs/24-agent-platform.md` (sections 5 and 7). It reads only through this module's services and `CommercialScope`.
+
+**Revenue forecast** (`Services/Commercial/RevenueForecastService`, the only forecast; docs/24 section 6): billing and
+collection per group from the live uploads in the person's reach, a least-squares line in bcmath on pesewas over at most 24
+uploaded months (a month not uploaded is a gap, never 0; collection-partial months are left out of the collection fit),
+range +/- 2 x RMSE, whole pesewas, nothing below `GWL_COMMERCIAL_FORECAST_MIN_MONTHS` (6) usable months, and always
+"Indicative, not a target." There is no forecast target and no screen of its own: it is read by the assistant
+(`get_forecast`, the `table.forecast` report slot) and by `php artisan commercial:forecast-backtest {region}`.
+
+`commercial.view_customer_details` (migration `2026_12_06_000004`): full debtor names and account numbers in assistant report
+files only (initials and last 4 digits otherwise); the Debtors screen and export are unchanged.

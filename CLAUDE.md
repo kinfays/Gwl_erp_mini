@@ -218,6 +218,28 @@ system's "Detailed Billing Report" that each regional office uploads, ONE month 
   `CommercialBooksVersion` AND `DistributionBooksVersion`. Routes, sidebar, Overview lines and exports exist only while BOTH the
   Commercial and the Distribution flags are on (`NrwService::enabled()`).
 
+An **Agent platform** (read-only assistants inside modules, behind `GWL_AGENT_ENABLED`, default off; Commercial is the first module,
+behind `GWL_COMMERCIAL_AGENT_ENABLED`; design, rules, manual QA: `docs/24-agent-platform.md`) is in. Things that are easy to get wrong:
+- **`Services/Agent/AgentAccess::allows()` is the ONLY gate** (deploy flags, then the master and module switches in `agent_switches`,
+  read from the DB on every check and OFF after the migration, then the module's use permission, module access and reach). Screens,
+  `RunAgentTurn` (before every step), "Create file" and downloads all ask it; off really means off. Switches change only through
+  `AgentAccess::setSwitch()` (UAC > Assistant settings, `agent.manage` = super_admin only, or `php artisan agent:switch`), one audit row each.
+- **The model never calculates and never sees personal data.** A tool calls ONE existing service of its module (which applies the
+  module's scope; 403/404 becomes `not_available`), returns values already written by the module's `Format` helpers, and its result
+  passes `AgentPayloadGuard` (per-tool `allowedFields()`, denied keys, e-mail/phone/long-number patterns) or is withheld. Never add a
+  tool that writes, or that returns a customer's name, account, meter, phone or address. A module uses only its own tools.
+- **Nothing the person or the model wrote goes in an audit row, log line, exception, notification or queue payload** (the job carries
+  the run id only; `AnthropicGateway` is the only API caller and never logs the key). Tests bind `Tests\Support\Agent\FakeAgentGateway`.
+- **Report files** (`Services/Agent/Reports/AgentReportService`, the only writer of `agent_files`): the model names slots in
+  `prepare_report` and the SERVER fills them (`Contracts\DocumentSlot`); the model is told outlines and row counts only.
+  `ReportSpec` is the one spec check, `SafeText` cleans the model's text, slots are resolved again for the person when the file is
+  made, one audit row per file (module, format, slot names, row counts), a signed owner-only one-use download, `agent:prune` deletes
+  files after `gwl.agent_file_ttl_minutes` (scheduled whatever the flags). Customer rows appear only in files, named only with
+  `commercial.view_customer_details` (else `Reports\Mask`). PDF via Dompdf, Word via PHPWord, PowerPoint via the in-house
+  `PptxReportRenderer` (phppresentation cannot install beside PhpSpreadsheet 5).
+- **Commercial**: `Services/Commercial/Agent/` (tools, slots, `CommercialAgentModule`); `RevenueForecastService` is the only forecast
+  (bcmath least squares on live months, gaps never 0, partial collection left out, "Indicative, not a target.").
+
 `docs/` is split by module and may drift; the Assets and Transport modules
 in particular were added after `APP_DOCUMENTATION.md` was last updated, so
 verify against the actual code (routes/models/migrations) before trusting
@@ -233,6 +255,7 @@ Versions below are what `composer.lock` / `package-lock.json` pin; those files a
 - **Laravel Breeze 2.4** — auth scaffolding (login/register/password reset views + controllers)
 - **Maatwebsite/Excel 4.0** on **PhpSpreadsheet 5** — xlsx import and export. 4.x interfaces are natively typed: export/import classes need real return types (e.g. `collection(): Collection`), and a class implementing only `WithMultipleSheets` must also implement `Maatwebsite\Excel\Concerns\Export` or `Excel::download()` throws a TypeError.
 - **dompdf/dompdf 3.1** (used directly via `new Dompdf($options)`, not the barryvdh wrapper) — PDF export (visitor logs, transport reports, Finance payment vouchers)
+- **anthropic-ai/sdk 1.x** (the model API, used ONLY by `Services/Agent/AnthropicGateway`) and **phpoffice/phpword 1.4** (Word report files of the assistants; PowerPoint is written in-house) — agent platform only, see `docs/24-agent-platform.md`.
 - **Blade + Alpine.js 3 + Tailwind CSS 4 + Vite 8** (`laravel-vite-plugin` 3) — frontend. Node **22+** is required (`concurrently` 10, used by `composer run dev`).
 - **Chart.js 4** (npm, MIT) — the only chart library. It's a separate Vite entry (`resources/js/charts.js`, sets `window.Chart`) that each chart component loads with `@assets @vite('resources/js/charts.js') @endassets`, so it only ships on pages that draw charts; the module runs before `DOMContentLoaded`, so draw charts from that event, not immediately. Don't reintroduce ApexCharts: since v5.1 its licence needs a paid commercial licence for organisations over US$2M revenue.
 - **google/apiclient 2.x** (only `Google\Service\AndroidManagement` + `Pubsub`; `composer.json` runs `Google\Task\Composer::cleanup` on `pre-autoload-dump` to delete the other ~670 service folders from `vendor/`, so a fresh `composer install` is slow once and then small), **firebase/php-jwt 7** (verifies Pub/Sub push OIDC tokens) and **bacon/bacon-qr-code 3** (inline-SVG enrollment QR codes) — all MDM only.
