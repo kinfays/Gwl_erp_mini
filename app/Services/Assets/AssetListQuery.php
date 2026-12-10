@@ -69,11 +69,13 @@ class AssetListQuery
             IctAsset::DEVICE_CATEGORY_PHONE => $query
                 ->orWhereRaw("imei LIKE ? ESCAPE '!'", [$like])
                 ->orWhereRaw("device_phone_number LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("actual_location LIKE ? ESCAPE '!'", [$like])
                 ->orWhereHas('assignedTo', fn ($e) => $e->whereRaw("full_name LIKE ? ESCAPE '!'", [$like])),
             IctAsset::DEVICE_CATEGORY_NETWORK => $query
                 ->orWhereRaw("device_ip LIKE ? ESCAPE '!'", [$like])
                 ->orWhereRaw("ssid LIKE ? ESCAPE '!'", [$like])
-                ->orWhereRaw("actual_location LIKE ? ESCAPE '!'", [$like]),
+                ->orWhereRaw("actual_location LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("device_phone_number LIKE ? ESCAPE '!'", [$like]),
             default => $query->orWhereHas('assignedTo', fn ($e) => $e->whereRaw("full_name LIKE ? ESCAPE '!'", [$like])),
         };
 

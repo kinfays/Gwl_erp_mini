@@ -9,6 +9,7 @@ use App\Livewire\Assets\Concerns\ExportsAssetLists;
 use App\Livewire\Assets\Concerns\FiltersByAnalytics;
 use App\Livewire\Assets\Concerns\FiltersByAssetTypes;
 use App\Livewire\Assets\Concerns\FiltersByLocationAndModel;
+use App\Livewire\Assets\Concerns\NamesDeviceFields;
 use App\Livewire\Assets\Concerns\PrefillsLocationFromAssignee;
 use App\Livewire\Assets\Concerns\ResetsModelOnTypeChange;
 use App\Livewire\Assets\Concerns\ScopesAssetsByActor;
@@ -46,6 +47,7 @@ class PhonesList extends Component
     use FiltersByAnalytics;
     use FiltersByAssetTypes;
     use FiltersByLocationAndModel;
+    use NamesDeviceFields;
     use HasSelectableColumns;
     use PrefillsLocationFromAssignee;
     use ResetsModelOnTypeChange;
@@ -105,6 +107,7 @@ class PhonesList extends Component
         'district_id' => null,
         'user_phone_number' => '',
         'device_phone_number' => '',
+        'actual_location' => '',
         'purchased_at' => null,
     ];
 
@@ -162,6 +165,7 @@ class PhonesList extends Component
             'district_id' => $asset->district_id,
             'user_phone_number' => (string) $asset->user_phone_number,
             'device_phone_number' => (string) $asset->device_phone_number,
+            'actual_location' => (string) $asset->actual_location,
             'purchased_at' => $asset->purchased_at?->toDateString(),
         ];
     }
@@ -251,6 +255,11 @@ class PhonesList extends Component
         $regionId = $this->requireActorRegionId();
 
         $this->identityChecked = true;
+
+        // A hidden field is not validated: text typed before the type was changed is simply gone.
+        if (! IctAsset::phoneHasActualLocation(self::CATEGORY, $this->form['asset_type'] ?? null)) {
+            $this->form['actual_location'] = '';
+        }
 
         $validated = $this->validate($this->rules())['form'];
         $validated['region_id'] = $regionId;
@@ -384,6 +393,7 @@ class PhonesList extends Component
             'form.district_id' => ['nullable', 'integer', $this->actorRegionDistrictRule()],
             'form.user_phone_number' => ['nullable', 'string', 'max:30'],
             'form.device_phone_number' => ['nullable', 'string', 'max:30'],
+            'form.actual_location' => ['nullable', 'string', 'max:255'],
             'form.purchased_at' => ['nullable', 'date'],
             ...$this->assignmentChangeRules(),
         ];
@@ -392,8 +402,19 @@ class PhonesList extends Component
     protected function messages(): array
     {
         return [
+            ...$this->deviceFieldMessages(),
             'form.district_id.exists' => 'The selected location is not in your region.',
             ...$this->assignmentChangeMessages(),
+        ];
+    }
+
+    protected function validationAttributes(): array
+    {
+        return [
+            ...$this->deviceFieldNames(),
+            'form.imei' => 'IMEI',
+            'form.user_phone_number' => 'user phone number',
+            'form.device_phone_number' => 'device phone number',
         ];
     }
 
@@ -426,6 +447,7 @@ class PhonesList extends Component
             'district_id' => null,
             'user_phone_number' => '',
             'device_phone_number' => '',
+            'actual_location' => '',
             'purchased_at' => null,
         ];
     }

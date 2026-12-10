@@ -10,6 +10,7 @@ use App\Livewire\Assets\Concerns\FiltersByAnalytics;
 use App\Livewire\Assets\Concerns\FiltersByAssetTypes;
 use App\Livewire\Assets\Concerns\FiltersByLocationAndModel;
 use App\Livewire\Assets\Concerns\HandlesRackPlacement;
+use App\Livewire\Assets\Concerns\NamesDeviceFields;
 use App\Livewire\Assets\Concerns\PrefillsLocationFromAssignee;
 use App\Livewire\Assets\Concerns\ResetsModelOnTypeChange;
 use App\Livewire\Assets\Concerns\ScopesAssetsByActor;
@@ -42,6 +43,7 @@ class AssetsList extends Component
     use FiltersByAssetTypes;
     use FiltersByLocationAndModel;
     use HandlesRackPlacement;
+    use NamesDeviceFields;
     use HasSelectableColumns;
     use PrefillsLocationFromAssignee;
     use ResetsModelOnTypeChange;
@@ -291,8 +293,12 @@ class AssetsList extends Component
     protected function messages(): array
     {
         return [
+            ...$this->deviceFieldMessages(),
             'form.district_id.exists' => 'The selected location is not in your region.',
+            'form.department_id.integer' => 'Choose a department from the list.',
+            'form.department_id.exists' => 'Choose a department from the list.',
             'form.ups_status.required' => 'Say whether the UPS is working or spoiled.',
+            'form.ups_status.in' => 'Choose a UPS condition from the list.',
             ...$this->rackFormMessages(),
             ...$this->assignmentChangeMessages(),
         ];
@@ -301,23 +307,16 @@ class AssetsList extends Component
     protected function validationAttributes(): array
     {
         return [
-            'form.asset_name' => 'asset name',
-            'form.serial_number' => 'serial number',
-            'form.asset_type' => 'type',
-            'form.ict_asset_model_id' => 'model',
-            'form.status' => 'status',
-            'form.status_reason' => 'reason',
-            'form.ups_status' => 'UPS condition',
-            'form.ups_notes' => 'UPS notes',
-            'form.cpu_name' => 'processor',
-            ...$this->rackFormAttributes(),
-            'form.assigned_to_employee_id' => 'assigned to',
-            'form.is_general_use' => 'general use',
+            ...$this->deviceFieldNames(),
+            'form.asset_type' => 'asset type',
             'form.department_id' => 'department',
             'form.tag_no' => 'asset tag',
-            'form.district_id' => 'location',
-            'form.actual_location' => 'actual location',
-            'form.purchased_at' => 'date',
+            'form.cpu_name' => 'processor',
+            'form.has_ups' => 'on a UPS',
+            'form.ups_status' => 'UPS condition',
+            'form.ups_notes' => 'UPS notes',
+            'form.notes' => 'notes',
+            ...$this->rackFormAttributes(),
         ];
     }
 

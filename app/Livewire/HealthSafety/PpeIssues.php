@@ -340,4 +340,19 @@ class PpeIssues extends Component
             'outcomes' => HsPpeIssue::OUTCOMES,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'issueEmployeeId' => 'member of staff',
+            'issueTypeId' => 'PPE type',
+            'issueQuantity' => 'quantity',
+            'issueIssuedOn' => 'given out on',
+            'issueExpiresOn' => 'expires on',
+            'closeOutcome' => 'outcome',
+            'closeOn' => 'date',
+            'closeNote' => 'note',
+        ];
+    }
 }

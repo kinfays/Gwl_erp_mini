@@ -77,4 +77,13 @@ class LoginRequest extends FormRequest
     {
         return Str::lower($this->input('staff_id')).'|'.$this->ip();
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    public function attributes(): array
+    {
+        return [
+            'staff_id' => 'staff ID',
+            'password' => 'password',
+        ];
+    }
 }

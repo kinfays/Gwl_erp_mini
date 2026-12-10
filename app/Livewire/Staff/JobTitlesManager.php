@@ -109,4 +109,13 @@ class JobTitlesManager extends Component
 
         return $user && ($user->hasRoles('super_admin') || $user->hasPermission('staff.manage_job_titles'));
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'job_title_name' => 'job title name',
+            'editingName' => 'job title name',
+        ];
+    }
 }

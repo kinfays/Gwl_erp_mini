@@ -301,6 +301,8 @@ class ReportIncident extends Component
     {
         return [
             'context.required' => 'Choose where it happened.',
+            'context.in' => 'Choose where it happened from the list.',
+            'firstAid.in' => 'Say whether first aid was given.',
             'incidentType.required' => 'Choose what you are reporting.',
             'description.required' => 'Say what happened.',
             'firstAid.required' => 'Say whether first aid was given.',
@@ -322,6 +324,20 @@ class ReportIncident extends Component
             'photos.*' => 'photo',
             'occurredOn' => 'date',
             'occurredTime' => 'time',
+            'context' => 'where it happened',
+            'incidentType' => 'type of report',
+            'otherTypeText' => 'kind of report',
+            'description' => 'description',
+            'firstAid' => 'first aid',
+            'witnessName' => 'witness name',
+            'witnessContact' => 'witness contact',
+            'departmentId' => 'department',
+            'districtId' => 'district',
+            'siteId' => 'pay point',
+            'siteNameRaw' => 'name of the pay point',
+            'locationDetail' => 'where exactly',
+            'behalfName' => 'their name',
+            'photos' => 'photos',
         ];
     }
 

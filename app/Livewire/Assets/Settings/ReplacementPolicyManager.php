@@ -83,7 +83,7 @@ class ReplacementPolicyManager extends Component
 
         $policy = IctAssetReplacementPolicy::query()->whereNotNull('asset_type')->findOrFail($policyId);
 
-        validator(['years' => $years], ['years' => ['required', 'integer', 'min:1', 'max:50']])->validate();
+        validator(['years' => $years], ['years' => ['required', 'integer', 'min:1', 'max:50']], [], ['years' => 'replace after (years)'])->validate();
 
         $old = $policy->toArray();
         $policy->update(['years' => (int) $years]);
@@ -135,5 +135,15 @@ class ReplacementPolicyManager extends Component
             'overrides' => IctAssetReplacementPolicy::query()->whereNotNull('asset_type')->orderBy('asset_type')->get(),
             'assetTypes' => $this->assetTypeLabels(),
         ]);
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'defaultYears' => 'replace after (years)',
+            'overrideType' => 'asset type',
+            'overrideYears' => 'replace after (years)',
+        ];
     }
 }

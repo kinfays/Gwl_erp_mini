@@ -27,7 +27,7 @@
         <div class="ui-toolbar" role="search" aria-label="Filter phone devices">
             <div class="ui-input-wrap toolbar-grow">
                 <x-ui.icon name="search" class="ui-input-icon" />
-                <input type="text" wire:model.live="search" class="form-input ui-input has-icon" placeholder="Search name, serial, IMEI, model, number" aria-label="Search phone devices">
+                <input type="text" wire:model.live="search" class="form-input ui-input has-icon" placeholder="Search name, serial, IMEI, model, number, location" aria-label="Search phone devices">
             </div>
             <select wire:model.live="status" class="form-input" aria-label="Status">
                 <option value="">All statuses</option>
@@ -73,6 +73,9 @@
                         @if (in_array('assigned_to', $visibleColumns))
                             <th>Assigned To</th>
                         @endif
+                        @if (in_array('actual_location', $visibleColumns))
+                            <th>Actual Location</th>
+                        @endif
                         @if (in_array('status', $visibleColumns))
                             <th>Status</th>
                         @endif
@@ -116,6 +119,10 @@
                         @endif
                         @if (in_array('assigned_to', $visibleColumns))
                             <td @class(['nowrap', 'cell-muted' => ! $asset->assignedTo && ! $asset->is_general_use])><x-assets.assignee :asset="$asset" /></td>
+                        @endif
+                        @if (in_array('actual_location', $visibleColumns))
+                            @php($place = \App\Models\IctAsset::phoneHasActualLocation($asset->device_category, $asset->asset_type) ? $asset->actual_location : null)
+                            <td @class(['cell-muted' => ! $place])>{{ $place ?: '—' }}</td>
                         @endif
                         @if (in_array('status', $visibleColumns))
                             <td>
@@ -221,6 +228,9 @@
 
                 <x-assets.actor-region :region="$actorRegion" />
                 <x-ui.input label="Device Phone Number" type="tel" wire:model.defer="form.device_phone_number" />
+                @if (\App\Models\IctAsset::phoneHasActualLocation('phone', $form['asset_type'] ?? null))
+                    <x-ui.input label="Actual Location" wire:model.defer="form.actual_location" placeholder="e.g. Cash office, counter 2" />
+                @endif
                 <x-ui.input label="Date" type="date" wire:model.defer="form.purchased_at" hint="Date the phone was purchased or received." />
                 <div class="span-2">
                     <x-ui.textarea label="Status reason" wire:model.defer="form.status_reason" rows="2" hint="Required when the status is Damaged (e.g. faulty power button)." />

@@ -482,6 +482,8 @@ class PostForm extends Component
             'coverCaption' => 'cover caption',
             'coverCredit' => 'cover credit',
             'bodyJson' => 'article',
+            'coverFocalX' => 'cover photo focus point',
+            'coverFocalY' => 'cover photo focus point',
         ];
     }
 

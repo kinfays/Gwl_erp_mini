@@ -271,6 +271,10 @@ class PolicyEditor extends Component
             'apps.*.package_name.required' => 'Every app needs a package name (or remove the empty row).',
             'apps.*.package_name.regex' => 'That is not a valid Android package name, e.g. com.whatsapp.w4b.',
             'apps.*.package_name.distinct' => 'This package is listed twice.',
+            'windowStart.required_if' => 'Give the time the update window starts.',
+            'windowEnd.required_if' => 'Give the time the update window ends.',
+            'windowStart.date_format' => 'Enter the window start as a time, e.g. 22:00.',
+            'windowEnd.date_format' => 'Enter the window end as a time, e.g. 04:00.',
         ];
     }
 
@@ -356,5 +360,36 @@ class PolicyEditor extends Component
     private function fromMinutes(?int $minutes, string $fallback): string
     {
         return $minutes === null ? $fallback : sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'form.name' => 'policy name',
+            'form.description' => 'description',
+            'form.play_store_mode' => 'Play Store mode',
+            'form.install_apps_disabled' => 'block users from installing apps',
+            'form.uninstall_apps_disabled' => 'block users from uninstalling apps',
+            'form.factory_reset_disabled' => 'disable factory reset from Settings',
+            'form.add_user_disabled' => 'block adding other users',
+            'form.screen_capture_disabled' => 'block screenshots and screen recording',
+            'form.camera_access' => 'camera',
+            'form.usb_data_access' => 'USB data',
+            'form.untrusted_apps_policy' => 'apps from unknown sources',
+            'form.developer_settings' => 'developer settings',
+            'form.password_quality' => 'passcode quality',
+            'form.password_min_length' => 'minimum length',
+            'form.system_update_type' => 'system updates',
+            'windowStart' => 'window starts',
+            'windowEnd' => 'window ends',
+            'frpEmailsText' => 'factory reset protection accounts',
+            'apps' => 'app catalog',
+            'apps.*.package_name' => 'package name on line :position',
+            'apps.*.app_name' => 'app label on line :position',
+            'apps.*.install_type' => 'install type on line :position',
+            'apps.*.default_permission_policy' => 'runtime permissions on line :position',
+            'apps.*.is_enabled' => 'include in policy on line :position',
+        ];
     }
 }

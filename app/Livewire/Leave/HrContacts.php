@@ -150,4 +150,15 @@ class HrContacts extends Component
 
         return (int) $scope;
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'scope' => 'location',
+            'email' => 'email',
+            'name' => 'name',
+            'isActive' => 'send emails to this contact',
+        ];
+    }
 }

@@ -165,4 +165,25 @@ class Maintenance extends Component
             'upcoming' => $upcoming,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'form.vehicle_id' => 'vehicle',
+            'form.maintenance_type' => 'maintenance type',
+            'form.description' => 'description',
+            'form.performed_by' => 'performed by',
+            'form.mileage_at_service' => 'mileage at service',
+            'form.cost' => 'cost',
+            'form.service_date' => 'service date',
+            'form.next_service_date' => 'next service date',
+            'form.next_service_mileage' => 'next service mileage',
+            'receipt' => 'receipt',
+            'renewal.vehicle_id' => 'vehicle',
+            'renewal.type' => 'document',
+            'renewal.expiry_date' => 'new expiry date',
+            'renewal.amount' => 'amount',
+        ];
+    }
 }

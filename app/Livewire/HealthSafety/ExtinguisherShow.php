@@ -190,4 +190,21 @@ class ExtinguisherShow extends Component
             'maxMb' => (int) config('gwl.hs_equipment_attachment_max_mb'),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'check.checked_on' => 'date of the check',
+            'check.notes' => 'note',
+            'service.serviced_on' => 'serviced on',
+            'service.service_type' => 'kind of service',
+            'service.vendor' => 'done by (vendor)',
+            'service.new_expiry_date' => 'new expiry date',
+            'service.next_service_due' => 'next service due',
+            'service.next_hydro_test_due' => 'next hydrostatic test due',
+            'service.notes' => 'notes',
+            'certificate' => 'certificate',
+        ];
+    }
 }

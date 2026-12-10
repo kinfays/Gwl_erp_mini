@@ -433,4 +433,20 @@ class IssueReports extends Component
             'districts' => $districts,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'form.title' => 'title',
+            'form.issue_type' => 'issue type',
+            'form.issue_subtype' => 'what is wrong',
+            'form.status' => 'status',
+            'form.reason' => 'reason / details',
+            'form.linked_asset_id' => 'linked asset',
+            'form.reporting_region_id' => 'region',
+            'form.reporting_district_id' => 'district',
+            'form.date_solved' => 'date solved',
+        ];
+    }
 }

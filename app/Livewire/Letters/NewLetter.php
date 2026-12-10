@@ -55,6 +55,8 @@ class NewLetter extends Component
             'scans' => ['array', 'max:'.max(1, (int) config('gwl.letters_scan_max_files', 10))],
             'scans.*' => ['file', 'mimes:pdf,jpg,jpeg,png', 'max:'.max(1, (int) config('gwl.letters_scan_max_kb', 10240))],
         ], [
+            'memo_sender_id.required_if' => 'Choose the memo sender for an internal letter.',
+            'company_sender.required_if' => 'Enter the company or external sender for an external letter.',
             'scans.*.mimes' => 'Scans must be PDF, JPG or PNG files.',
             'scans.*.max' => 'A file is too large (the limit is '.round(max(1, (int) config('gwl.letters_scan_max_kb', 10240)) / 1024, 1).' MB each).',
         ]);
@@ -122,5 +124,21 @@ class NewLetter extends Component
                 ])->filter()->join(' / '),
             ])
             ->all();
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'subject' => 'subject',
+            'ref_no' => 'reference no.',
+            'type' => 'type',
+            'memo_sender_id' => 'memo sender',
+            'company_sender' => 'company / external sender',
+            'date_on_letter' => 'date on letter',
+            'region_id' => 'region',
+            'scans' => 'scans',
+            'scans.*' => 'scan',
+        ];
     }
 }

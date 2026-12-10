@@ -27,7 +27,7 @@
         <div class="ui-toolbar" role="search" aria-label="Filter network devices">
             <div class="ui-input-wrap toolbar-grow">
                 <x-ui.icon name="search" class="ui-input-icon" />
-                <input type="text" wire:model.live="search" class="form-input ui-input has-icon" placeholder="Search name, serial, model, IP, SSID" aria-label="Search network devices">
+                <input type="text" wire:model.live="search" class="form-input ui-input has-icon" placeholder="Search name, serial, model, IP, SSID, location, number" aria-label="Search network devices">
             </div>
             <select wire:model.live="status" class="form-input" aria-label="Status">
                 <option value="">All statuses</option>
@@ -69,6 +69,9 @@
                         @endif
                         @if (in_array('network', $visibleColumns))
                             <th>Network</th>
+                        @endif
+                        @if (in_array('phone_number', $visibleColumns))
+                            <th>Phone Number</th>
                         @endif
                         @if (in_array('credentials', $visibleColumns))
                             <th>Credentials</th>
@@ -112,6 +115,10 @@
                                 <span class="ui-person-sub">SSID: {{ $asset->ssid ?: 'n/a' }}</span>
                             </span>
                         </td>
+                        @endif
+                        @if (in_array('phone_number', $visibleColumns))
+                            @php($number = \App\Models\IctAsset::networkHasPhoneNumber($asset->device_category, $asset->asset_type) ? $asset->device_phone_number : null)
+                            <td @class(['nowrap', 'mono', 'cell-muted' => ! $number])>{{ $number ?: '—' }}</td>
                         @endif
                         @if (in_array('credentials', $visibleColumns))
                             <td>
@@ -220,6 +227,9 @@
                     @endforeach
                 </x-ui.select>
                 <x-ui.input label="Actual Location" wire:model.defer="form.actual_location" placeholder="e.g. Server Room, 2nd Floor" />
+                @if (\App\Models\IctAsset::networkHasPhoneNumber('network', $form['asset_type'] ?? null))
+                    <x-ui.input label="Phone Number" type="tel" wire:model.defer="form.device_phone_number" hint="The number of the SIM in the MiFi." />
+                @endif
 
                 <x-assets.actor-region :region="$actorRegion" label="NetRegion" />
 

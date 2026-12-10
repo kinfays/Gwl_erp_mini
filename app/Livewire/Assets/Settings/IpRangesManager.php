@@ -163,4 +163,25 @@ class IpRangesManager extends Component
             'districts' => District::query()->orderBy('district_name')->get(),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'label' => 'label',
+            'region_id' => 'region',
+            'district_id' => 'district',
+            'start_ip' => 'start IP',
+            'end_ip' => 'end IP',
+            'cidr' => 'CIDR',
+            'notes' => 'notes',
+            'editingLabel' => 'label',
+            'editingRegionId' => 'region',
+            'editingDistrictId' => 'district',
+            'editingStartIp' => 'start IP',
+            'editingEndIp' => 'end IP',
+            'editingCidr' => 'CIDR',
+            'editingNotes' => 'notes',
+        ];
+    }
 }

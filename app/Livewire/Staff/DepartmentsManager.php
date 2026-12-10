@@ -110,4 +110,13 @@ class DepartmentsManager extends Component
 
         return $user && ($user->hasRoles('super_admin') || $user->hasPermission('staff.manage_departments'));
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'department_name' => 'department name',
+            'editingName' => 'department name',
+        ];
+    }
 }

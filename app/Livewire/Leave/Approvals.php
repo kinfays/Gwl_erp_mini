@@ -264,4 +264,12 @@ class Approvals extends Component
 
         return app(LeaveApprovalChainResolver::class)->canAct($user, $request);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'comments.*' => 'comment',
+        ];
+    }
 }

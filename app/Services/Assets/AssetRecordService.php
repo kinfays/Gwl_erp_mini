@@ -256,6 +256,8 @@ class AssetRecordService
         $data = $this->normaliseUps($data, $category, $existing);
         $data = $this->normaliseProcessor($data, $category, $existing);
         $data = $this->normaliseRack($data, $category, $existing);
+        $data = $this->normalisePosLocation($data, $category, $existing);
+        $data = $this->normaliseNetworkPhoneNumber($data, $category, $existing);
 
         if (! empty($data['device_ip'])) {
             $error = $this->ipRanges->validateIpForLocation(
@@ -521,6 +523,62 @@ class AssetRecordService
     }
 
     /**
+     * Among phone-category devices only a POS terminal has an actual location: a value sent for a phone or SIM card is
+     * dropped, and so is the old one when the type changes. Assets and network devices are not touched here (every type
+     * of theirs has the field). A save that says nothing about it and keeps the type leaves it alone.
+     */
+    protected function normalisePosLocation(array $data, string $category, ?IctAsset $existing): array
+    {
+        if ($category !== IctAsset::DEVICE_CATEGORY_PHONE) {
+            return $data;
+        }
+
+        $typeChanged = array_key_exists('asset_type', $data) && $existing && $data['asset_type'] !== $existing->asset_type;
+
+        if (! array_key_exists('actual_location', $data) && ! $typeChanged) {
+            return $data;
+        }
+
+        if (! IctAsset::phoneHasActualLocation($category, $data['asset_type'] ?? $existing?->asset_type)) {
+            return [...$data, 'actual_location' => null];
+        }
+
+        if (array_key_exists('actual_location', $data)) {
+            $data['actual_location'] = self::blankToNull($data['actual_location']);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Outside the phone category only a MiFi has a phone number (the SIM in it, in `device_phone_number`): a value sent
+     * for any other type is dropped, and so is the old one when the type changes. Phone-category records are never
+     * touched. It is kept as text, so a leading zero stays.
+     */
+    protected function normaliseNetworkPhoneNumber(array $data, string $category, ?IctAsset $existing): array
+    {
+        if ($category === IctAsset::DEVICE_CATEGORY_PHONE) {
+            return $data;
+        }
+
+        $typeChanged = array_key_exists('asset_type', $data) && $existing && $data['asset_type'] !== $existing->asset_type;
+
+        if (! array_key_exists('device_phone_number', $data) && ! $typeChanged) {
+            return $data;
+        }
+
+        if (! IctAsset::networkHasPhoneNumber($category, $data['asset_type'] ?? $existing?->asset_type)) {
+            return [...$data, 'device_phone_number' => null];
+        }
+
+        if (array_key_exists('device_phone_number', $data)) {
+            $data['device_phone_number'] = self::blankToNull($data['device_phone_number']);
+        }
+
+        return $data;
+    }
+
+    /**
      * The database-backed half of the rack rules, run inside the save transaction. Only a placement that CHANGES is
      * judged (a new device, another rack, another U or another height): an unrelated edit of a device that is already
      * mounted is never blocked by the rack's later state. The rack is locked, then must be in the device's own region,
@@ -572,11 +630,11 @@ class AssetRecordService
 
     /**
      * Network device secrets must never reach audit_logs, plaintext or
-     * encrypted ciphertext alike.
+     * encrypted ciphertext alike. Phone numbers are personal data and stay out too.
      */
     protected function redact(array $payload): array
     {
-        unset($payload['login_password'], $payload['ssid_password']);
+        unset($payload['login_password'], $payload['ssid_password'], $payload['user_phone_number'], $payload['device_phone_number']);
 
         return $payload;
     }

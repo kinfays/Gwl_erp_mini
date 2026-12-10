@@ -60,6 +60,13 @@ class StaffController extends Controller
             'departmentId' => ['nullable', 'integer'],
             'regionId' => ['nullable', 'integer'],
             'districtId' => ['nullable', 'integer'],
+        ], [], [
+            'datePreset' => 'date range',
+            'customFrom' => 'from date',
+            'customTo' => 'to date',
+            'departmentId' => 'department',
+            'regionId' => 'region',
+            'districtId' => 'district',
         ]);
 
         [$from, $to] = $reports->resolveDateRange($filters['datePreset'] ?? 'this_month', $filters['customFrom'] ?? null, $filters['customTo'] ?? null);

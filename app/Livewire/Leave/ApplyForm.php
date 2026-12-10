@@ -362,4 +362,14 @@ class ApplyForm extends Component
 
         return null;
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'leave_type' => 'leave type',
+            'start_date' => 'start date',
+            'end_date' => 'end date',
+        ];
+    }
 }

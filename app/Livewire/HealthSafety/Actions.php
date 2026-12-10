@@ -106,4 +106,12 @@ class Actions extends Component
             'exportFilters' => $this->filters(),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'notes.*' => 'completion note',
+        ];
+    }
 }

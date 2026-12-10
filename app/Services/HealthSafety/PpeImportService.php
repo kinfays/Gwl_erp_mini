@@ -140,7 +140,7 @@ class PpeImportService
             if ($expiresProblem) {
                 $problems[] = 'expires on: '.$expiresProblem;
             } elseif ($type && $type->has_expiry && $expiresOn === null) {
-                $problems[] = $type->name.' has an expiry date: expires_on is needed.';
+                $problems[] = $type->name.' has an expiry date: fill in expires on.';
             } elseif ($expiresOn !== null && $issuedOn !== null && Carbon::parse($expiresOn)->lt(Carbon::parse($issuedOn))) {
                 $problems[] = 'expires on cannot be before it was issued.';
             }

@@ -50,7 +50,7 @@ class ActingAssignments extends Component
             'role' => ['required', 'in:'.implode(',', LeaveActingAssignmentService::ROLES)],
             'startsOn' => ['required', 'date'],
             'endsOn' => ['required', 'date', 'after_or_equal:startsOn'],
-        ], ['userId.required' => 'Choose who is acting.', 'endsOn.after_or_equal' => 'The assignment must end on or after the day it starts.']);
+        ], ['userId.required' => 'Choose who is acting.', 'endsOn.after_or_equal' => 'The assignment must end on or after the day it starts.', 'role.in' => 'Choose a role from the list.']);
 
         try {
             $acting->save($this->user(), [
@@ -148,5 +148,16 @@ class ActingAssignments extends Component
         abort_unless($user, 403);
 
         return $user;
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'userId' => 'who is acting',
+            'role' => 'acting as',
+            'startsOn' => 'from date',
+            'endsOn' => 'to date',
+        ];
     }
 }

@@ -86,7 +86,7 @@ final class AssetImportProfile
                 noun: 'network device',
                 category: IctAsset::DEVICE_CATEGORY_NETWORK,
                 columns: AssetImportService::NETWORK_COLUMNS,
-                textColumns: ['serial_number', 'mac_address'],
+                textColumns: ['serial_number', 'mac_address', 'device_phone_number'],
                 auditAction: 'import_network',
                 directory: $directory.'/'.self::NETWORK,
                 sessionKey: 'asset_import_preview_network',

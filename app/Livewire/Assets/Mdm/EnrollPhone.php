@@ -120,4 +120,13 @@ class EnrollPhone extends Component
         $this->expiresAtLabel = null;
         $this->qrAssetLabel = null;
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'assetId' => 'phone',
+            'policyId' => 'policy',
+        ];
+    }
 }

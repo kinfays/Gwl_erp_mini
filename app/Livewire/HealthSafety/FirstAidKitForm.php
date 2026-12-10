@@ -65,7 +65,7 @@ class FirstAidKitForm extends Component
             'lastCheckedOn' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'locationDetail' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:2000'],
-        ], ['kitType.required' => 'Choose the kit type.'], ['kitType' => 'kit type']);
+        ], ['kitType.required' => 'Choose the kit type.']);
 
         $data = [
             ...$this->locationData(),
@@ -96,5 +96,17 @@ class FirstAidKitForm extends Component
             'editing' => $this->kitId !== null,
             'hasTemplates' => HsFirstAidItemTemplate::query()->exists(),
         ]);
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'kitType' => 'kit type',
+            'assetCode' => 'asset code',
+            'lastCheckedOn' => 'last checked on',
+            'locationDetail' => 'where exactly',
+            'notes' => 'notes',
+        ];
     }
 }

@@ -30,4 +30,23 @@ class StoreVehicleIssueRequest extends FormRequest
             'photo' => ['nullable', 'image', 'max:4096'],
         ];
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    public function attributes(): array
+    {
+        return [
+            'issue_types' => 'issue types',
+            'issue_types.*' => 'issue type',
+            'severity' => 'severity',
+            'description' => 'description',
+            'photo' => 'photo',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'issue_types.required' => 'Tick at least one issue type.',
+        ];
+    }
 }

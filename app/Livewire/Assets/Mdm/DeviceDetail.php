@@ -210,4 +210,13 @@ class DeviceDetail extends Component
         $this->wipeExternalStorage = false;
         $this->prefillLostMode();
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'wipeAcknowledge' => 'confirmation box',
+            'wipePassword' => 'password',
+        ];
+    }
 }

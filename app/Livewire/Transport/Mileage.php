@@ -139,4 +139,15 @@ class Mileage extends Component
             'logs' => $logs,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'form.mileage_before' => 'previous mileage',
+            'form.mileage_after' => 'new mileage',
+            'form.trip_date' => 'trip date',
+            'form.trip_purpose' => 'trip purpose',
+        ];
+    }
 }

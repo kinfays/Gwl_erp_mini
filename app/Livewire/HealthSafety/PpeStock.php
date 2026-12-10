@@ -191,4 +191,16 @@ class PpeStock extends Component
             'lowCount' => $stock->lowStock($actor)->count(),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'panelStoreId' => 'store',
+            'panelTypeId' => 'PPE type',
+            'quantity' => 'quantity',
+            'reference' => 'delivery note / reference',
+            'reason' => 'reason',
+        ];
+    }
 }

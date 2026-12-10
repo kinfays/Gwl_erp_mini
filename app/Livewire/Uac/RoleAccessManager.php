@@ -488,4 +488,16 @@ class RoleAccessManager extends Component
             default => 'You cannot modify this role.',
         };
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'newRoleSlug' => 'role slug',
+            'newRoleDisplayName' => 'display name',
+            'newRoleDescription' => 'description',
+            'editRoleDisplayName' => 'display name',
+            'editRoleDescription' => 'description',
+        ];
+    }
 }

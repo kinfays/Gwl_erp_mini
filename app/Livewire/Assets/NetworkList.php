@@ -9,6 +9,7 @@ use App\Livewire\Assets\Concerns\FiltersByAnalytics;
 use App\Livewire\Assets\Concerns\FiltersByAssetTypes;
 use App\Livewire\Assets\Concerns\FiltersByLocationAndModel;
 use App\Livewire\Assets\Concerns\HandlesRackPlacement;
+use App\Livewire\Assets\Concerns\NamesDeviceFields;
 use App\Livewire\Assets\Concerns\ResetsModelOnTypeChange;
 use App\Livewire\Assets\Concerns\ScopesAssetsByActor;
 use App\Livewire\Concerns\EnforcesModuleAccess;
@@ -34,6 +35,7 @@ class NetworkList extends Component
     use FiltersByAssetTypes;
     use FiltersByLocationAndModel;
     use HandlesRackPlacement;
+    use NamesDeviceFields;
     use HasSelectableColumns;
     use ResetsModelOnTypeChange;
     use ScopesAssetsByActor;
@@ -80,6 +82,7 @@ class NetworkList extends Component
         'region_id' => null,
         'serial_number' => '',
         'actual_location' => '',
+        'device_phone_number' => '',
         'status' => 'Active',
         'status_reason' => '',
     ];
@@ -144,6 +147,7 @@ class NetworkList extends Component
             'region_id' => $this->actorRegionId(),
             'serial_number' => (string) $asset->serial_number,
             'actual_location' => (string) $asset->actual_location,
+            'device_phone_number' => (string) $asset->device_phone_number,
             'status' => (string) $asset->status,
             'status_reason' => (string) $asset->status_reason,
         ];
@@ -175,6 +179,11 @@ class NetworkList extends Component
         $this->authorizeAction($permission);
 
         $regionId = $this->requireActorRegionId();
+
+        // A hidden field is not validated: a number typed before the type was changed is simply gone.
+        if (! IctAsset::networkHasPhoneNumber(self::CATEGORY, $this->form['asset_type'] ?? null)) {
+            $this->form['device_phone_number'] = '';
+        }
 
         $validated = $this->validate($this->rules())['form'];
         $validated['region_id'] = $regionId;
@@ -220,6 +229,7 @@ class NetworkList extends Component
                 Rule::unique('ict_assets', 'serial_number')->ignore($this->editingAssetId),
             ],
             'form.actual_location' => ['nullable', 'string', 'max:255'],
+            'form.device_phone_number' => ['nullable', 'string', 'max:30'],
             'form.status' => ['required', 'string', 'max:120'],
             'form.status_reason' => [Rule::requiredIf(fn () => ($this->form['status'] ?? null) === IctAsset::STATUS_DAMAGED), 'nullable', 'string', 'max:1000'],
         ];
@@ -228,6 +238,8 @@ class NetworkList extends Component
     protected function messages(): array
     {
         return [
+            ...$this->deviceFieldMessages(),
+            'form.district_id.integer' => 'Choose a district from the list.',
             'form.district_id.exists' => 'The selected district is not in your region.',
             ...$this->rackFormMessages(),
         ];
@@ -235,7 +247,18 @@ class NetworkList extends Component
 
     protected function validationAttributes(): array
     {
-        return $this->rackFormAttributes();
+        return [
+            ...$this->deviceFieldNames(),
+            'form.asset_type' => 'device type',
+            'form.district_id' => 'district',
+            'form.device_username' => 'username',
+            'form.login_password' => 'login password',
+            'form.ssid' => 'SSID',
+            'form.ssid_password' => 'SSID password',
+            'form.device_ip' => 'management IP',
+            'form.device_phone_number' => 'phone number',
+            ...$this->rackFormAttributes(),
+        ];
     }
 
     /** Picking a type that sits in no rack (an access point, a MiFi unit) drops whatever was entered for one. */
@@ -271,6 +294,7 @@ class NetworkList extends Component
             'region_id' => $this->actorRegionId(),
             'serial_number' => '',
             'actual_location' => '',
+            'device_phone_number' => '',
             'status' => 'Active',
             'status_reason' => '',
         ];

@@ -160,4 +160,15 @@ class LocationsManager extends Component
 
         return $user && ($user->hasRoles('super_admin') || $user->hasPermission('staff.manage_locations'));
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'district_name' => 'location name',
+            'region_id' => 'region',
+            'editingName' => 'location name',
+            'editingRegionId' => 'region',
+        ];
+    }
 }

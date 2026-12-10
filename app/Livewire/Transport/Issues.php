@@ -151,4 +151,23 @@ class Issues extends Component
             'statuses' => VehicleIssue::STATUSES,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'form.issue_types' => 'issue types',
+            'form.issue_types.*' => 'issue type',
+            'form.severity' => 'severity',
+            'form.description' => 'description',
+            'photo' => 'photo',
+        ];
+    }
+
+    protected function messages(): array
+    {
+        return [
+            'form.issue_types.required' => 'Tick at least one issue type.',
+        ];
+    }
 }

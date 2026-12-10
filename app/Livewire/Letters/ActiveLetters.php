@@ -277,8 +277,10 @@ class ActiveLetters extends Component
             'deliverAt' => ['nullable', 'date'],
             'deliverNote' => ['nullable', 'string', 'max:500'],
         ], [
+            'deliverMode.in' => 'Choose who received the letter.',
             'deliverEmployeeId.required_if' => 'Choose the staff member who received the letter.',
             'deliverName.required_if' => 'Type the name of the person who received the letter.',
+            'deliverEmployeeId.exists' => 'Choose the staff member from the list.',
         ]);
 
         try {
@@ -1145,5 +1147,47 @@ class ActiveLetters extends Component
                 ])->filter()->join(' / '),
             ])
             ->all();
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'deliverMode' => 'how it was delivered',
+            'deliverEmployeeId' => 'received by',
+            'deliverName' => 'received by (name)',
+            'deliverAt' => 'delivered at',
+            'deliverNote' => 'note',
+            'bulkDispatchToId' => 'recipient',
+            'bulkNote' => 'note',
+            'dispatchToId' => 'recipient',
+            'scans' => 'files',
+            'scans.*' => 'file',
+            'scanKind' => 'kind of file',
+            'scanNote' => 'note',
+            'voidReason' => 'reason',
+            'remarkManagerId' => 'manager',
+            'remarkChiefManagerId' => 'chief manager',
+            'remarkContent' => 'remark',
+            'secretaryRemarkContent' => 'secretary remarks',
+            'editingRemarkManagerId' => 'manager',
+            'editingRemarkChiefManagerId' => 'chief manager',
+            'editingRemarkContent' => 'remark',
+            'editingSecretaryRemarkContent' => 'secretary remarks',
+            'editSubject' => 'subject',
+            'editRefNo' => 'reference no.',
+            'editType' => 'type',
+            'editMemoSenderId' => 'memo sender',
+            'editCompanySender' => 'company / external sender',
+            'editDateOnLetter' => 'date on letter',
+        ];
+    }
+
+    protected function messages(): array
+    {
+        return [
+            'editMemoSenderId.required_if' => 'Choose the memo sender for an internal letter.',
+            'editCompanySender.required_if' => 'Enter the company or external sender for an external letter.',
+        ];
     }
 }

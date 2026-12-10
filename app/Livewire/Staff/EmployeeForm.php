@@ -278,4 +278,25 @@ class EmployeeForm extends Component
 
         return $user->loadMissing(['roles', 'employee', 'employeeByStaffId']);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'staff_id' => 'staff ID',
+            'title' => 'title',
+            'full_name' => 'full name',
+            'gender' => 'gender',
+            'date_of_birth' => 'date of birth',
+            'date_joined' => 'date joined',
+            'grade' => 'grade',
+            'category' => 'category',
+            'job_title_id' => 'job title',
+            'department_id' => 'department',
+            'unit' => 'unit',
+            'district_id' => 'district',
+            'present_appointment' => 'present appointment',
+            'email' => 'email',
+        ];
+    }
 }

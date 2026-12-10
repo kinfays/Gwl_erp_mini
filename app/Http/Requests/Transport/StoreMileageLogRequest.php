@@ -20,4 +20,15 @@ class StoreMileageLogRequest extends FormRequest
             'trip_purpose' => ['required', 'string', 'max:255'],
         ];
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    public function attributes(): array
+    {
+        return [
+            'mileage_before' => 'previous mileage',
+            'mileage_after' => 'new mileage',
+            'trip_date' => 'trip date',
+            'trip_purpose' => 'trip purpose',
+        ];
+    }
 }

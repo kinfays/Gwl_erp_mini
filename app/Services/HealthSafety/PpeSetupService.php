@@ -44,7 +44,7 @@ class PpeSetupService
             'category' => ['required', Rule::in(array_keys(HsPpeType::CATEGORIES))],
             'replacement_months' => ['nullable', 'integer', 'min:1', 'max:240'],
             'unit' => ['nullable', 'string', 'max:30'],
-        ])->validate();
+        ], [], ['replacement_months' => 'replace after (months)'])->validate();
 
         // Unique whatever the case ("hard hat" is "Hard hat"): the imports match a type by its name, so two that differ only in
         // case would be ambiguous.
@@ -116,7 +116,9 @@ class PpeSetupService
                     $saved[] = $this->saveType($actor, null, $row);
                 } catch (ValidationException $exception) {
                     // Say which row, so the officer can find it in a long list.
-                    throw ValidationException::withMessages(collect($exception->errors())->mapWithKeys(fn ($messages, $field) => ['rows.'.$index.'.'.$field => $messages])->all());
+                    throw ValidationException::withMessages(collect($exception->errors())->mapWithKeys(fn ($messages, $field) => [
+                        'rows.'.$index.'.'.$field => array_map(fn ($message) => 'Line '.($index + 1).': '.$message, $messages),
+                    ])->all());
                 }
             }
 

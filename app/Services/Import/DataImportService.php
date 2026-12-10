@@ -192,7 +192,7 @@ class DataImportService
     protected function validateRow(string $type, array $row, int $rowNumber, ?User $actor = null): array
     {
         $normalized = $this->normalizeRow($type, $row);
-        $validator = Validator::make($normalized, $this->rulesFor($type, $normalized, $actor), [], $this->attributesFor($type));
+        $validator = Validator::make($normalized, $this->rulesFor($type, $normalized, $actor), $this->messagesFor($type), $this->attributesFor($type));
         $errors = [];
 
         if ($validator->fails()) {
@@ -439,6 +439,22 @@ class DataImportService
         };
     }
 
+    /** A file has no drop-down, so a row is told which values the column takes. */
+    protected function messagesFor(string $type): array
+    {
+        return match ($type) {
+            'employees' => [
+                'title.in' => 'The title must be one of: '.implode(', ', Employee::TITLES).'.',
+                'gender.in' => 'The gender must be Male or Female.',
+                'category.in' => 'The category must be one of: '.implode(', ', StaffGrade::allCategories()).'.',
+            ],
+            'users' => [
+                'role_slugs.*.exists' => 'The role ":input" cannot be given by import. Check the spelling.',
+            ],
+            default => [],
+        };
+    }
+
     protected function attributesFor(string $type): array
     {
         return match ($type) {
@@ -452,6 +468,7 @@ class DataImportService
             'users' => [
                 'staff_id' => 'staff ID',
                 'role_slugs' => 'roles',
+                'role_slugs.*' => 'role',
             ],
             'staff_grades' => [
                 'staff_id' => 'staff ID',

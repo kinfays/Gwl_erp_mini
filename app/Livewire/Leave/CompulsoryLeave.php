@@ -109,4 +109,15 @@ class CompulsoryLeave extends Component
 
         return $user;
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'days' => 'compulsory days',
+            'startDate' => 'shutdown start date',
+            'resumeDate' => 'staff resume date',
+            'notes' => 'notes',
+        ];
+    }
 }

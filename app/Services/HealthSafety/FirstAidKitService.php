@@ -302,7 +302,13 @@ class FirstAidKitService
             'responsible_employee_id' => ['nullable', 'integer', Rule::exists('employees', 'id')],
             'last_checked_on' => ['nullable', 'date', 'before_or_equal:today'],
             'notes' => ['nullable', 'string', 'max:2000'],
-        ], [], ['kit_type' => 'type', 'asset_code' => 'asset code'])->validate();
+        ], [], [
+            'kit_type' => 'kit type',
+            'asset_code' => 'asset code',
+            'location_detail' => 'where exactly',
+            'responsible_employee_id' => 'responsible person',
+            'last_checked_on' => 'last checked on',
+        ])->validate();
 
         $attributes = [];
 

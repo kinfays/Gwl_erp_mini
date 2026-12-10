@@ -108,5 +108,13 @@ class AgentReports extends Component
             ...$this->regionViewData(),
         ]);
     }
-}
 
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'linkingReportId' => 'report',
+            'linkAssetId' => 'asset to link',
+        ];
+    }
+}

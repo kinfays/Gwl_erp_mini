@@ -174,4 +174,22 @@ class FirstAidKitShow extends Component
             'nextCheckDue' => $kit->nextCheckDue(),
         ]);
     }
+
+    /** The names on the screen. The item rows are keyed by item id, so a line number is its place in the list. */
+    protected function validationAttributes(): array
+    {
+        $names = [
+            'check.checked_on' => 'date of the check',
+            'check.notes' => 'note',
+            'itemEdits.*.current_qty' => 'holds now',
+            'itemEdits.*.expiry_date' => 'expiry date',
+        ];
+
+        foreach (array_keys($this->itemEdits) as $line => $id) {
+            $names["itemEdits.{$id}.current_qty"] = 'holds now on line '.($line + 1);
+            $names["itemEdits.{$id}.expiry_date"] = 'expiry date on line '.($line + 1);
+        }
+
+        return $names;
+    }
 }

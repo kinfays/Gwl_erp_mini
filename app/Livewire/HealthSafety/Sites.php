@@ -276,4 +276,16 @@ class Sites extends Component
             'districts' => District::query()->where('region_id', $this->regionId ?? 0)->orderBy('district_name')->get(['id', 'district_name']),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'name' => 'name',
+            'kind' => 'kind',
+            'regionId' => 'region',
+            'districtId' => 'district',
+            'address' => 'address',
+        ];
+    }
 }

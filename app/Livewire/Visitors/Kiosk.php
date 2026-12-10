@@ -219,6 +219,19 @@ class Kiosk extends Component
             'phone.digits' => 'Please enter a 10-digit phone number.',
             'staff_id.required' => 'Please select the employee you are visiting.',
             'signature.required' => 'Signature is required.',
+            'staff_id.exists' => 'Please select the employee you are visiting.',
+        ];
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'visitor_name' => 'full name',
+            'phone' => 'phone number',
+            'staff_id' => 'employee you are visiting',
+            'purpose' => 'purpose of visit',
+            'signature' => 'signature',
         ];
     }
 }

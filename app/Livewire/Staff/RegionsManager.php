@@ -145,4 +145,15 @@ class RegionsManager extends Component
 
         return $user && ($user->hasRoles('super_admin') || $user->hasPermission('staff.manage_regions'));
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'region_name' => 'region name',
+            'letter_prefix' => 'letter prefix',
+            'editingName' => 'region name',
+            'editingPrefix' => 'letter prefix',
+        ];
+    }
 }

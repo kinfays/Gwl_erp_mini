@@ -20,11 +20,13 @@ use App\Services\Assets\Mdm\AndroidManagementClient;
 use App\Services\Assets\Mdm\AndroidManagementGateway;
 use App\Services\Assets\Mdm\GoogleOidcTokenVerifier;
 use App\Services\Assets\Mdm\IdTokenVerifier;
+use App\Support\Validation\FriendlyValidator;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\ServiceProvider;
 
 
@@ -66,6 +68,9 @@ class AppServiceProvider extends ServiceProvider
 
         // Finance and Audit: App\Listeners\Finance\NotifyPvParties handles PaymentVoucherActioned. Laravel's event discovery
         // finds it, so it is NOT registered here (registering it too would send every notice twice).
+
+        // A field nobody named never shows "form." or a trailing "id" in a message; names given by the code still win.
+        Validator::resolver(fn (...$arguments) => new FriendlyValidator(...$arguments));
 
         URL::forceScheme('https');
 

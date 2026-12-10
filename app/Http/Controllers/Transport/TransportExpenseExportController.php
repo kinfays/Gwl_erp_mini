@@ -20,7 +20,7 @@ class TransportExpenseExportController extends Controller
             'expense_type' => ['nullable', 'string', 'max:255'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date'],
-        ]);
+        ], [], ['vehicle_id' => 'vehicle', 'expense_type' => 'type', 'date_from' => 'from date', 'date_to' => 'to date']);
 
         if ($request->filled('vehicle_id')) {
             $scope->findVehicle($user, $request->integer('vehicle_id'));

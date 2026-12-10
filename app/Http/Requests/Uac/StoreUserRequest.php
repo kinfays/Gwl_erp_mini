@@ -23,4 +23,14 @@ class StoreUserRequest extends FormRequest
             'roles.*' => ['integer'],
         ];
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    public function attributes(): array
+    {
+        return [
+            'employee_id' => 'employee',
+            'roles' => 'roles',
+            'roles.*' => 'role',
+        ];
+    }
 }

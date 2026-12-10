@@ -281,4 +281,21 @@ class ModelsManager extends Component
             'canManageManufacturers' => $user->hasRoles('super_admin') || $user->hasPermission('assets.manage_manufacturers'),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'name' => 'model name',
+            'category' => 'category',
+            'manufacturer_id' => 'manufacturer',
+            'notes' => 'notes',
+            'image' => 'image',
+            'editingName' => 'model name',
+            'editingCategory' => 'category',
+            'editingManufacturerId' => 'manufacturer',
+            'editingNotes' => 'notes',
+            'editingImage' => 'image',
+        ];
+    }
 }

@@ -87,11 +87,17 @@
                 <div><dt>IMEI</dt><dd class="mono">{{ $dash($asset->imei) }}</dd></div>
                 <div><dt>User's number</dt><dd class="mono">{{ $dash($asset->user_phone_number) }}</dd></div>
                 <div><dt>Device number</dt><dd class="mono">{{ $dash($asset->device_phone_number) }}</dd></div>
+                @if (App\Models\IctAsset::phoneHasActualLocation($asset->device_category, $asset->asset_type))
+                    <div><dt>Physical location</dt><dd>{{ $dash($asset->actual_location) }}</dd></div>
+                @endif
             @elseif ($asset->device_category === 'network')
                 <div><dt>Device IP</dt><dd class="mono">{{ $dash($asset->device_ip) }}</dd></div>
                 <div><dt>SSID</dt><dd>{{ $dash($asset->ssid) }}</dd></div>
                 <div><dt>Login user</dt><dd>{{ $dash($asset->device_username) }}</dd></div>
                 <div><dt>Physical location</dt><dd>{{ $dash($asset->actual_location) }}</dd></div>
+                @if (App\Models\IctAsset::networkHasPhoneNumber($asset->device_category, $asset->asset_type))
+                    <div><dt>Phone number</dt><dd class="mono">{{ $dash($asset->device_phone_number) }}</dd></div>
+                @endif
                 <div><dt>Passwords</dt><dd><span class="ui-hint">Not shown here. Use the Network list.</span></dd></div>
             @else
                 <div><dt>Hostname</dt><dd class="mono">{{ $dash($asset->hostname) }}</dd></div>

@@ -53,6 +53,12 @@ class IctAsset extends Model
     /** Computers with a processor to record (printers and photocopiers have none worth tracking here). */
     public const PROCESSOR_ASSET_TYPES = ['PC', 'AIO', 'Laptop', 'Server'];
 
+    /** Phone-category types that record where they physically are (`actual_location`). Assets and network devices all do. */
+    public const ACTUAL_LOCATION_PHONE_TYPES = ['POS'];
+
+    /** Network types with a SIM of their own, kept in `device_phone_number`. Phone-category devices have their own field. */
+    public const PHONE_NUMBER_NETWORK_TYPES = ['MiFi'];
+
     /**
      * The asset types that can be assigned to an individual, and so are "unassigned" when nobody holds them: laptops,
      * desktops (PC, AIO), printers and photocopiers (PRT, PTC), phones and SIM cards. Everything else never counts as
@@ -261,6 +267,18 @@ class IctAsset extends Model
     public static function supportsProcessor(?string $category, ?string $assetType): bool
     {
         return $category === self::DEVICE_CATEGORY_ASSET && in_array($assetType, self::PROCESSOR_ASSET_TYPES, true);
+    }
+
+    /** Whether a phone-category device of this type has an "Actual Location" (a POS terminal). */
+    public static function phoneHasActualLocation(?string $category, ?string $assetType): bool
+    {
+        return $category === self::DEVICE_CATEGORY_PHONE && in_array($assetType, self::ACTUAL_LOCATION_PHONE_TYPES, true);
+    }
+
+    /** Whether a network device of this type has a "Phone Number" (a MiFi). */
+    public static function networkHasPhoneNumber(?string $category, ?string $assetType): bool
+    {
+        return $category === self::DEVICE_CATEGORY_NETWORK && in_array($assetType, self::PHONE_NUMBER_NETWORK_TYPES, true);
     }
 
     public function assetModel(): BelongsTo

@@ -272,7 +272,7 @@ class IncidentShow extends Component
         $this->validate([
             'newPhotos' => ['required', 'array', 'min:1'],
             'newPhotos.*' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:'.$maxKb],
-        ], [], ['newPhotos.*' => 'photo']);
+        ]);
 
         $workflow->addPhotos($this->incident(), $this->actor(), array_values($this->newPhotos));
 
@@ -371,5 +371,36 @@ class IncidentShow extends Component
             'maxPhotos' => (int) config('gwl.hs_attachments_per_incident'),
             'maxMb' => (int) config('gwl.hs_attachment_max_mb'),
         ]);
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'person.person_type' => 'who',
+            'person.treatment' => 'treatment',
+            'person.staff_id' => 'staff ID',
+            'person.name_raw' => 'name',
+            'person.injury_type' => 'injury',
+            'person.body_part' => 'body part',
+            'person.first_aider_name' => 'first aider',
+            'person.lost_time_days' => 'days lost',
+            'person.returned_to_work_on' => 'back at work on',
+            'newAction.description' => 'new action',
+            'newAction.due_on' => 'due on',
+            'newAction.assigned_to_employee_id' => 'assigned to',
+            'completionNotes.*' => 'completion note',
+            'newPhotos' => 'photos',
+            'newPhotos.*' => 'photo',
+        ];
+    }
+
+    protected function messages(): array
+    {
+        return [
+            'person.person_type.required' => 'Choose who the person is.',
+            'person.person_type.in' => 'Choose who the person is from the list.',
+            'person.treatment.required' => 'Choose the treatment given.',
+        ];
     }
 }

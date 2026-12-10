@@ -127,4 +127,12 @@ class AssetDetail extends Component
                 ->get(),
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'correctionCode' => 'correction reason',
+        ];
+    }
 }

@@ -303,6 +303,15 @@ class FireExtinguisherService
         ], [], [
             'extinguisher_type' => 'type',
             'asset_code' => 'asset code',
+            'serial_number' => 'serial number',
+            'manufactured_on' => 'manufactured on',
+            'location_detail' => 'where exactly',
+            'responsible_employee_id' => 'responsible person',
+            'expiry_date' => 'expiry date',
+            'last_serviced_on' => 'last serviced on',
+            'next_service_due' => 'next service due',
+            'last_hydro_test_on' => 'last hydrostatic test',
+            'next_hydro_test_due' => 'next hydrostatic test due',
         ]);
 
         $validated = $validator->validate();

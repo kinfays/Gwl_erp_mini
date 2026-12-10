@@ -231,6 +231,9 @@ class MaintenanceLog extends Component
             'form.maintenance_type' => 'maintenance type',
             'form.reported_date' => 'reported date',
             'form.completion_date' => 'completion date',
+            'form.status' => 'status',
+            'form.technician' => 'technician',
+            'form.notes' => 'notes',
         ];
     }
 

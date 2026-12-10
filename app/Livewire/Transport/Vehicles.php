@@ -201,7 +201,30 @@ class Vehicles extends Component
 
     protected function validationAttributes(): array
     {
-        return ['brandId' => 'brand', 'modelId' => 'model'];
+        return [
+            'brandId' => 'brand',
+            'modelId' => 'model',
+            'form.type' => 'type',
+            'form.brand' => 'brand',
+            'form.model' => 'model',
+            'form.color' => 'color',
+            'form.number_plate' => 'number plate',
+            'form.year_purchased' => 'year purchased',
+            'form.is_pool_car' => 'pool car',
+            'form.assigned_user_id' => 'assigned employee',
+            'form.department_id' => 'department',
+            'form.region_id' => 'region',
+            'form.district_id' => 'district',
+            'form.driver_type' => 'driver type',
+            'form.assigned_driver_id' => 'assigned driver',
+            'form.current_mileage' => 'current mileage',
+            'form.maintenance_interval_km' => 'maintenance interval KM',
+            'form.insurance_expiry_date' => 'insurance expiry',
+            'form.road_worthiness_expiry_date' => 'road worthiness expiry',
+            'form.status' => 'status',
+            'photo' => 'photo',
+            'importFile' => 'Excel or CSV file',
+        ];
     }
 
     public function updating($name): void
@@ -684,5 +707,12 @@ class Vehicles extends Component
         $district = ($place['district_id'] ?? null) ? District::query()->whereKey($place['district_id'])->value('district_name') : null;
 
         return trim($region.($district ? ' / '.$district : ''));
+    }
+
+    protected function messages(): array
+    {
+        return [
+            'modelId.exists' => 'Choose a model of the selected brand.',
+        ];
     }
 }

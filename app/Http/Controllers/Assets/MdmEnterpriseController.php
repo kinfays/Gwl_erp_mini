@@ -36,7 +36,7 @@ class MdmEnterpriseController extends Controller
     {
         $this->enforceModule($request, 'assets');
 
-        $validated = $request->validate(['enterpriseToken' => ['required', 'string', 'max:2000']]);
+        $validated = $request->validate(['enterpriseToken' => ['required', 'string', 'max:2000']], [], ['enterpriseToken' => 'enterprise sign-up token']);
 
         try {
             $name = $enterprise->completeSignup($validated['enterpriseToken']);

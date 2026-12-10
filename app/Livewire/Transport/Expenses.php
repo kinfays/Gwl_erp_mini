@@ -136,4 +136,18 @@ class Expenses extends Component
             'byVehicle' => $byVehicle,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'form.vehicle_id' => 'vehicle',
+            'form.expense_type' => 'type',
+            'form.amount' => 'amount',
+            'form.currency' => 'currency',
+            'form.expense_date' => 'expense date',
+            'form.description' => 'description',
+            'receipt' => 'receipt',
+        ];
+    }
 }

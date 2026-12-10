@@ -115,7 +115,7 @@ class ExtinguisherForm extends Component
             'nextHydroTestDue' => ['nullable', 'date_format:Y-m-d'],
             'locationDetail' => ['nullable', 'string', 'max:255'],
             'notes' => ['nullable', 'string', 'max:2000'],
-        ], ['extinguisherType.required' => 'Choose the type.'], ['extinguisherType' => 'type']);
+        ], ['extinguisherType.required' => 'Choose the type.']);
 
         $data = [
             ...$this->locationData(),
@@ -160,5 +160,25 @@ class ExtinguisherForm extends Component
             'serviceMonths' => (int) HealthSafetySettings::value('hs_extinguisher_service_months'),
             'hydroYears' => (int) HealthSafetySettings::value('hs_extinguisher_hydro_years'),
         ]);
+    }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'extinguisherType' => 'type',
+            'assetCode' => 'asset code',
+            'serialNumber' => 'serial number',
+            'capacity' => 'capacity',
+            'manufacturer' => 'manufacturer',
+            'manufacturedOn' => 'manufactured on',
+            'expiryDate' => 'expiry date',
+            'lastServicedOn' => 'last serviced on',
+            'nextServiceDue' => 'next service due',
+            'lastHydroTestOn' => 'last hydrostatic test',
+            'nextHydroTestDue' => 'next hydrostatic test due',
+            'locationDetail' => 'where exactly',
+            'notes' => 'notes',
+        ];
     }
 }

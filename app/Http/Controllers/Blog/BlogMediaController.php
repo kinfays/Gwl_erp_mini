@@ -75,7 +75,7 @@ class BlogMediaController extends Controller
             'alt' => ['nullable', 'string', 'max:300'],
             'caption' => ['nullable', 'string', 'max:300'],
             'credit' => ['nullable', 'string', 'max:120'],
-        ]);
+        ], [], ['post_id' => 'post', 'region_id' => 'region', 'alt' => 'alt text']);
 
         $user = $request->user();
         $post = null;

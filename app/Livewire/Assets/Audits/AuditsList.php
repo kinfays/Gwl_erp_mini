@@ -119,4 +119,15 @@ class AuditsList extends Component
             'lineCount' => $this->showForm ? $service->scopeQuery($this->scope())->count() : 0,
         ]);
     }
+
+    /** The names on the screen, so a message reads like the form. */
+    protected function validationAttributes(): array
+    {
+        return [
+            'title' => 'title',
+            'deviceCategory' => 'device category',
+            'regionId' => 'region',
+            'districtId' => 'district',
+        ];
+    }
 }

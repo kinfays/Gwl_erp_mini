@@ -85,6 +85,7 @@ class AssetImportService
         'assigned_to' => ['Assigned To (Staff ID)', false, 'GW1234'],
         'general_use' => ['General Use', false, 'No'],
         'location' => ['Location', false, 'Accra Central'],
+        'actual_location' => ['Actual Location', false, ''],
         'user_phone_number' => ['User Phone Number', false, '0244123456'],
         'device_phone_number' => ['Device Phone Number', false, '0201234567'],
         'purchase_date' => ['Purchase Date', false, '2025-03-14'],
@@ -106,6 +107,7 @@ class AssetImportService
         'device_username' => ['Device Username', false, 'admin'],
         'location' => ['Location', false, 'Accra Central'],
         'actual_location' => ['Actual Location', false, 'Server room'],
+        'device_phone_number' => ['Phone Number', false, ''],
         'status' => ['Status', false, 'Active'],
         'status_reason' => ['Status Reason', false, ''],
     ];
@@ -720,6 +722,15 @@ class AssetImportService
             $fail('actual_location', 'Actual Location is longer than 255 characters.');
         }
 
+        // Fields that belong to one type only: a value on another type is refused, not silently dropped.
+        if ($isPhones && $type && $actualLocation !== '' && ! IctAsset::phoneHasActualLocation($profile->category, $type)) {
+            $fail('actual_location', $this->onlyFor($profile, 'actual_location', IctAsset::ACTUAL_LOCATION_PHONE_TYPES, $type));
+        }
+
+        if ($isNetwork && $type && trim($cells['device_phone_number'] ?? '') !== '' && ! IctAsset::networkHasPhoneNumber($profile->category, $type)) {
+            $fail('device_phone_number', $this->onlyFor($profile, 'device_phone_number', IctAsset::PHONE_NUMBER_NETWORK_TYPES, $type));
+        }
+
         // General use and holder (assets and phones; network devices are never assigned to a person).
         $general = null;
         $employeeId = null;
@@ -867,6 +878,7 @@ class AssetImportService
                 'imei' => $imei !== '' ? $imei : null,
                 'user_phone_number' => filled(trim($cells['user_phone_number'] ?? '')) ? trim($cells['user_phone_number']) : null,
                 'device_phone_number' => filled(trim($cells['device_phone_number'] ?? '')) ? trim($cells['device_phone_number']) : null,
+                'actual_location' => $actualLocation !== '' ? $actualLocation : null,
                 'purchased_at' => $purchased,
             ];
         } elseif ($isNetwork) {
@@ -876,6 +888,7 @@ class AssetImportService
                 'ssid' => filled(trim($cells['ssid'] ?? '')) ? trim($cells['ssid']) : null,
                 'device_username' => filled(trim($cells['device_username'] ?? '')) ? trim($cells['device_username']) : null,
                 'actual_location' => $actualLocation !== '' ? $actualLocation : null,
+                'device_phone_number' => filled(trim($cells['device_phone_number'] ?? '')) ? trim($cells['device_phone_number']) : null,
             ];
         }
 
@@ -888,6 +901,14 @@ class AssetImportService
             'display' => $display,
             'payload' => $payload,
         ];
+    }
+
+    /** "Phone Number is only for a MiFi: leave it empty for a Router." */
+    protected function onlyFor(AssetImportProfile $profile, string $column, array $allowed, string $type): string
+    {
+        $labels = implode(' or ', array_map(fn (string $code) => $profile->types()[$code], $allowed));
+
+        return $profile->heading($column).' is only for a '.$labels.': leave it empty for a '.$profile->types()[$type].'.';
     }
 
     /**

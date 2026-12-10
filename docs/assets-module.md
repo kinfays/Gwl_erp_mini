@@ -75,6 +75,19 @@ powershell -ExecutionPolicy Bypass -File .\docs\agents\ict_agent.ps1 `
 - Distribute from trusted internal channels only (Intune, GPO, SCCM, signed package).
 - Use allow-listing policies for signed scripts/publisher rules instead of disabling Defender.
 
+## Fields that belong to one type
+
+| Field | Type | Column | Notes |
+|---|---|---|---|
+| Actual Location | POS Terminal (Phones) | `ict_assets.actual_location` | optional, max 255. Asset and network devices of every type have it too |
+| Phone Number | MiFi (Network) | `ict_assets.device_phone_number` | the SIM in the MiFi; optional, max 30, text. Phones keep their own Device Phone Number |
+
+The forms show each field only for its type. The rule is enforced in `AssetRecordService`
+(`normalisePosLocation()`, `normaliseNetworkPhoneNumber()`, the types in `IctAsset::ACTUAL_LOCATION_PHONE_TYPES` and
+`PHONE_NUMBER_NETWORK_TYPES`): a value for another type is not stored, and changing the type clears it. Both appear on the
+device view page, in the Phones / Network column picker and exports, and in the list search. Audit rows never hold a phone
+number (user or device), only the other fields.
+
 ## Upload (Assets, Phones, Network)
 
 **Assets > Upload** (sidebar, and an "Upload ..." button on the Assets, Phones and Network lists) creates many records at
@@ -109,13 +122,17 @@ an error when Excel has already rounded it).
 - **Assets:** Asset Name*, Asset Type*, Manufacturer*, Model*, Serial Number*, Asset Tag, Department*, Location*, Actual
   Location, Status, Status Reason (when Damaged), Assigned To (Staff ID), General Use, Purchase Date, Warranty Expires.
 - **Phones:** Asset Name*, Device Type*, Manufacturer*, Model*, Serial Number, IMEI, Status, Status Reason, Assigned To
-  (Staff ID), General Use, Location, User Phone Number, Device Phone Number, Purchase Date. A Phone (type Ph) needs a
+  (Staff ID), General Use, Location, Actual Location (POS Terminal only), User Phone Number, Device Phone Number, Purchase
+  Date. A Phone (type Ph) needs a
   serial number OR an IMEI (the phone form's rule, `AssetRecordService::phoneIdentityMissing`); a POS terminal or SIM card
   needs neither and may leave Manufacturer / Model blank. Serial and IMEI must not repeat in the file or the database.
 - **Network:** Asset Name*, Device Type*, Manufacturer, Model (give both or neither), Serial Number, MAC Address, IP Address,
-  SSID, Device Username, Location, Actual Location, Status, Status Reason. IP must be valid (and inside the location's
+  SSID, Device Username, Location, Actual Location, Phone Number (MiFi only), Status, Status Reason. IP must be valid (and inside the location's
   ranges where there are any); the MAC needs 12 hex digits and is stored as `AA:BB:CC:DD:EE:FF`; serial and MAC must not
   repeat. Passwords are never imported.
+
+A value in a column that belongs to another type (Actual Location on a Phone, Phone Number on a Router) is a row error.
+Files made before these two columns existed still import.
 
 ### Rules shared by all three
 
