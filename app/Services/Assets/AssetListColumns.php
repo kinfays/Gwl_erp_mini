@@ -31,9 +31,11 @@ class AssetListColumns
                 'asset' => ['label' => 'Asset', 'default' => true, 'locked' => true],
                 'type_model' => ['label' => 'Type / Model', 'default' => true],
                 'processor' => ['label' => 'Processor', 'default' => true],
+                'screen_size' => ['label' => 'Screen Size', 'default' => true],
                 'department' => ['label' => 'Department', 'default' => true],
                 'location' => ['label' => 'Location', 'default' => true],
                 'assigned_to' => ['label' => 'Assigned To', 'default' => true],
+                'connected_to' => ['label' => 'Connected To', 'default' => true],
                 'status' => ['label' => 'Status', 'default' => true],
                 'ups' => ['label' => 'UPS', 'default' => true],
                 'actions' => ['label' => 'Actions', 'default' => true, 'locked' => true, 'export' => false],
@@ -84,7 +86,7 @@ class AssetListColumns
     public static function relations(string $list): array
     {
         return match ($list) {
-            self::ASSETS => ['assetModel.manufacturer', 'assignedTo', 'department', 'district', 'region'],
+            self::ASSETS => ['assetModel.manufacturer', 'assignedTo', 'department', 'district', 'region', 'host'],
             self::PHONES => ['assetModel', 'assignedTo'],
             self::NETWORK => ['assetModel', 'district'],
             self::REPORTS => ['asset', 'district', 'region'],
@@ -107,11 +109,13 @@ class AssetListColumns
                 'asset' => ['Asset Name' => 'name', 'Serial Number' => 'serial', 'Asset Tag' => 'tag'],
                 'type_model' => ['Type' => 'type', 'Manufacturer' => 'manufacturer', 'Model' => 'model'],
                 'processor' => ['Processor' => 'processor'],
+                'screen_size' => ['Screen Size (inches)' => 'screen_size'],
                 'department' => ['Department' => 'department'],
                 // "Actual Location" is where the asset physically is (ict_assets.actual_location, typed in the form), not
                 // the district/region it is booked to and not the assignee's work location.
                 'location' => ['District' => 'district', 'Region' => 'region', 'Actual Location' => 'location_note'],
                 'assigned_to' => ['Assigned To' => 'assigned_to'],
+                'connected_to' => ['Connected To' => 'connected_to'],
                 'status' => ['Status' => 'status'],
                 'ups' => ['On UPS' => 'has_ups', 'UPS Condition' => 'ups_status'],
                 default => [],
@@ -229,6 +233,8 @@ class AssetListColumns
             'pos_location' => IctAsset::phoneHasActualLocation($row->device_category, $row->asset_type) ? (string) $row->actual_location : '',
             'mifi_number' => IctAsset::networkHasPhoneNumber($row->device_category, $row->asset_type) ? (string) $row->device_phone_number : '',
             'assigned_to' => $row->assigneeLabel(),
+            'screen_size' => IctAsset::isMonitorType($row->asset_type) ? IctAsset::formatScreenSize($row->screen_size_inches) : '',
+            'connected_to' => $row->host_asset_id ? (string) $row->host?->asset_name : '',
             'status' => (string) $row->status,
             'has_ups' => $supportsUps ? ($row->has_ups ? 'Yes' : 'No') : '',
             'ups_status' => $supportsUps && $row->has_ups ? (string) $row->ups_status : '',

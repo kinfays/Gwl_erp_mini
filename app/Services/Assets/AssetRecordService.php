@@ -37,7 +37,27 @@ class AssetRecordService
         protected AssetTransferService $transfers,
         protected AssetAssignmentService $assignments,
         protected RackService $racks,
-    ) {}
+        protected MonitorLinkService $monitors,
+    ) {
+        $this->monitorOutcome = new MonitorOutcome;
+    }
+
+    private MonitorOutcome $monitorOutcome;
+
+    /** What the last save() did to monitors that the person should be told (released ones, anything not carried over). */
+    public function monitorOutcome(): MonitorOutcome
+    {
+        return $this->monitorOutcome;
+    }
+
+    /**
+     * An asset re-read lockForUpdate for a caller that decides something before it saves (a stock check). A monitor's
+     * computer is locked first, the order every save uses. Call it inside a transaction.
+     */
+    public function lockForSave(int $assetId): IctAsset
+    {
+        return $this->monitors->lock($assetId) ?? throw (new ModelNotFoundException)->setModel(IctAsset::class, [$assetId]);
+    }
 
     /** Whether another asset already uses this name (case-insensitive, surrounding spaces ignored). */
     public static function nameTaken(string $name, ?int $ignoreId = null): bool
@@ -83,6 +103,16 @@ class AssetRecordService
     public static function deletionBlockers(IctAsset $asset): array
     {
         $blockers = [];
+
+        if ($asset->host_asset_id) {
+            $blockers[] = 'it is connected to a computer';
+        }
+
+        $monitorCount = IctAsset::query()->where('host_asset_id', $asset->id)->count();
+
+        if ($monitorCount > 0) {
+            $blockers[] = $monitorCount === 1 ? 'it has a monitor connected to it' : "it has {$monitorCount} monitors connected to it";
+        }
 
         if ($asset->assigned_to_employee_id || IctAssetAssignment::query()->where('ict_asset_id', $asset->id)->where('is_current', 1)->exists()) {
             $blockers[] = 'it is currently assigned to a person';
@@ -203,6 +233,10 @@ class AssetRecordService
      * the assignment history. Swapping one holder for another needs $assignmentChange ('reassigned' | 'correction');
      * a save without it is refused. Assigning an empty device, clearing the holder and creating a device need none.
      * $audit = false skips the per-asset audit row of a CREATE (only the asset import passes it, and writes its own summary).
+     *
+     * Monitors: `host_asset_id` in $data asks for a connection (null = disconnect, absent = leave it) and is only ever
+     * written by MonitorLinkService, which also applies the monitor rules of EVERY save, a status-only one included, and
+     * brings a computer's monitors into line. See monitorOutcome() for what it did.
      */
     public function save(array $data, string $category, ?IctAsset $existing = null, ?string $assignmentChange = null, bool $audit = true): IctAsset
     {
@@ -219,6 +253,7 @@ class AssetRecordService
         }
 
         $data['device_category'] = $category;
+        $this->monitorOutcome = new MonitorOutcome;
 
         // The one choke point for every asset write (Assets, Phones and Network forms), so the rule holds even when a
         // caller skipped the form validation. The database index backs it up against a simultaneous save.
@@ -255,6 +290,7 @@ class AssetRecordService
         $data = $this->normaliseGeneralUse($data, $category, $existing);
         $data = $this->normaliseUps($data, $category, $existing);
         $data = $this->normaliseProcessor($data, $category, $existing);
+        $data = $this->normaliseScreenSize($data, $category, $existing);
         $data = $this->normaliseRack($data, $category, $existing);
         $data = $this->normalisePosLocation($data, $category, $existing);
         $data = $this->normaliseNetworkPhoneNumber($data, $category, $existing);
@@ -271,13 +307,8 @@ class AssetRecordService
             }
         }
 
-        // Taken out of the row data: the assignment service is the only writer of the holder (and of the history).
-        $changesHolder = array_key_exists('assigned_to_employee_id', $data);
-        $newHolder = $changesHolder ? ($data['assigned_to_employee_id'] ?: null) : null;
-        unset($data['assigned_to_employee_id'], $data['previous_assigned_to_employee_id']);
-
         try {
-            return $this->persist($data, $category, $existing, $changesHolder, $newHolder ? (int) $newHolder : null, $assignmentChange, $audit);
+            return $this->persist($data, $category, $existing, $assignmentChange, $audit);
         } catch (UniqueConstraintViolationException $e) {
             // Lost a race with another save (the indexes are the final word). Say WHICH field clashed; anything else is
             // not a name problem and is not dressed up as one.
@@ -328,9 +359,18 @@ class AssetRecordService
         }
     }
 
-    protected function persist(array $data, string $category, ?IctAsset $existing, bool $changesHolder, ?int $newHolder, ?string $assignmentChange, bool $audit = true): IctAsset
+    protected function persist(array $data, string $category, ?IctAsset $existing, ?string $assignmentChange, bool $audit = true): IctAsset
     {
-        return DB::transaction(function () use ($data, $category, $existing, $changesHolder, $newHolder, $assignmentChange, $audit) {
+        return DB::transaction(function () use ($data, $category, $existing, $assignmentChange, $audit) {
+            // First: it locks the rows (computer before monitors) and decides what a connected or released monitor is
+            // saved with.
+            [$data, $plan] = $this->monitors->prepare($data, $category, $existing, $this->monitorOutcome);
+
+            // Taken out of the row data: the assignment service is the only writer of the holder (and of the history).
+            $changesHolder = array_key_exists('assigned_to_employee_id', $data);
+            $newHolder = $changesHolder ? ((int) $data['assigned_to_employee_id'] ?: null) : null;
+            unset($data['assigned_to_employee_id'], $data['previous_assigned_to_employee_id']);
+
             // Inside the transaction, with the rack row locked: two people filling the same U at once cannot both succeed.
             $this->guardRackPlacement($data, $existing);
 
@@ -346,6 +386,9 @@ class AssetRecordService
 
                 // The transfers table is the detailed trail for these three fields; audit_logs keeps the snapshot below.
                 $this->transfers->logChanges($asset, $old, Auth::id());
+
+                $this->monitors->apply($asset, $plan, $assignmentChange, $this->monitorOutcome);
+                $asset->refresh();
 
                 AuditLog::record(
                     action: "update_{$category}",
@@ -365,6 +408,9 @@ class AssetRecordService
                 $this->assignments->assign($asset, $newHolder, null, true);
                 $asset->refresh();
             }
+
+            $this->monitors->apply($asset, $plan, $assignmentChange, $this->monitorOutcome, true);
+            $asset->refresh();
 
             // A bulk import ($audit = false) writes ONE audit row for the whole file, never one per asset with its name.
             if ($audit) {
@@ -458,6 +504,36 @@ class AssetRecordService
 
         if (array_key_exists('cpu_name', $data)) {
             $data['cpu_name'] = filled($data['cpu_name']) ? trim($data['cpu_name']) : null;
+        }
+
+        return $data;
+    }
+
+    /**
+     * A screen size is recorded only for a monitor. A save that names one for any other device, or changes a monitor to
+     * another type, drops it; a blank is NULL; a size outside the rule is refused. A save that says nothing about it
+     * leaves it alone.
+     */
+    protected function normaliseScreenSize(array $data, string $category, ?IctAsset $existing): array
+    {
+        $typeChanged = array_key_exists('asset_type', $data) && $existing && $data['asset_type'] !== $existing->asset_type;
+
+        if (! array_key_exists('screen_size_inches', $data) && ! $typeChanged) {
+            return $data;
+        }
+
+        if ($category !== IctAsset::DEVICE_CATEGORY_ASSET || ! IctAsset::isMonitorType($data['asset_type'] ?? $existing?->asset_type)) {
+            return [...$data, 'screen_size_inches' => null];
+        }
+
+        if (array_key_exists('screen_size_inches', $data)) {
+            $value = self::blankToNull($data['screen_size_inches']);
+
+            if ($problem = IctAsset::screenSizeProblem($value)) {
+                throw ValidationException::withMessages(['form.screen_size_inches' => $problem]);
+            }
+
+            $data['screen_size_inches'] = $value;
         }
 
         return $data;

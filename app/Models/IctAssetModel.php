@@ -25,7 +25,7 @@ class IctAssetModel extends Model
     {
         return [
             'all' => ['label' => 'All', 'types' => null],
-            'computers' => ['label' => 'Computers', 'types' => ['PC', 'Laptop', 'Server', 'AIO']],
+            'computers' => ['label' => 'Computers', 'types' => ['PC', 'Laptop', 'Server', 'AIO', 'MON']],
             'printers' => ['label' => 'Printers', 'types' => ['PRT', 'TPR', 'CM', 'PTC']],
             'phones' => ['label' => 'Phones', 'types' => array_keys(IctAsset::ASSET_TYPES[IctAsset::DEVICE_CATEGORY_PHONE])],
             'network' => ['label' => 'Network', 'types' => array_keys(IctAsset::ASSET_TYPES[IctAsset::DEVICE_CATEGORY_NETWORK])],

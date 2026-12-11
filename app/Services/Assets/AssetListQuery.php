@@ -12,12 +12,18 @@ use Illuminate\Database\Eloquent\Builder;
  * region-scoped query; nothing here widens it.
  *
  * Filter keys: search, status, type, districts (a list of district ids, every category), models (a list of model ids),
- * ups (assets only), age_min, age_max, age, warranty, replacement_bucket, assigned. Blank or unknown values mean "no
+ * ups, monitors and screen (assets only), age_min, age_max, age, warranty, replacement_bucket, assigned. Blank or unknown values mean "no
  * filter". The old single `district` key is still read (as one entry of `districts`). The callers cut `districts` and
  * `models` down to what the user may see before they get here; this class only filters.
  */
 class AssetListQuery
 {
+    /** ?monitors= value => what the filter says. Either one narrows the list to monitors. */
+    public const MONITOR_FILTERS = [
+        'connected' => 'Monitors: connected',
+        'spare' => 'Monitors: spare',
+    ];
+
     public function __construct(
         protected AssetDashboardService $dashboard,
         protected AssetReplacementService $replacement,
@@ -47,9 +53,24 @@ class AssetListQuery
 
         if ($category === IctAsset::DEVICE_CATEGORY_ASSET) {
             $query->when(array_key_exists($ups, AssetDashboardService::UPS_FILTERS), fn (Builder $q) => $this->dashboard->applyUps($q, $ups));
+            $this->monitors($query, (string) ($f['monitors'] ?? ''), (string) ($f['screen'] ?? ''));
         }
 
         return $query;
+    }
+
+    /** Connected or spare monitors (IctAsset::scopeSpareMonitors() is what "spare" means), and one screen size. */
+    protected function monitors(Builder $query, string $state, string $screen): void
+    {
+        if ($state === 'connected') {
+            $query->where('asset_type', IctAsset::MONITOR_TYPE)->whereNotNull('host_asset_id');
+        } elseif ($state === 'spare') {
+            $query->spareMonitors();
+        }
+
+        if ($screen !== '' && IctAsset::screenSizeProblem($screen) === null) {
+            $query->where('asset_type', IctAsset::MONITOR_TYPE)->where('screen_size_inches', (float) $screen);
+        }
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Assets\Audits;
 
+use App\Livewire\Assets\Concerns\AnnouncesMonitorOutcome;
 use App\Livewire\Assets\Concerns\ScopesAssetsByActor;
 use App\Livewire\Assets\Concerns\SearchesEmployeePicker;
 use App\Livewire\Concerns\EnforcesModuleAccess;
@@ -18,6 +19,7 @@ use Livewire\WithPagination;
 
 class AuditShow extends Component
 {
+    use AnnouncesMonitorOutcome;
     use EnforcesModuleAccess;
     use ScopesAssetsByActor;
     use SearchesEmployeePicker;
@@ -127,7 +129,7 @@ class AuditShow extends Component
             abort(403, 'You can only mark assets in your own region as damaged.');
         }
 
-        $service->recordResult(
+        $outcome = $service->recordResult(
             $line,
             $this->recordingResult,
             [
@@ -140,6 +142,7 @@ class AuditShow extends Component
             (int) $this->actor()->id,
         );
 
+        $this->announceMonitorOutcome($outcome);
         $this->cancelRecord();
     }
 
@@ -154,9 +157,10 @@ class AuditShow extends Component
             abort(403, 'You can only apply corrections to assets in your own region.');
         }
 
-        $service->applyCorrection($line, (int) $this->actor()->id);
+        $outcome = $service->applyCorrection($line, (int) $this->actor()->id);
 
         $this->dispatch('toast', type: 'success', message: 'Correction applied to the asset record.');
+        $this->announceMonitorOutcome($outcome);
     }
 
     public function completeAudit(AssetAuditService $service): void

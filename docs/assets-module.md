@@ -88,6 +88,65 @@ The forms show each field only for its type. The rule is enforced in `AssetRecor
 device view page, in the Phones / Network column picker and exports, and in the list search. Audit rows never hold a phone
 number (user or device), only the other fields.
 
+## Monitors
+
+A monitor is an asset of type `MON` (`IctAsset::MONITOR_TYPE`), listed on the Assets list and in the Computers tab of the
+model catalogue. It can be **connected** to one desktop or all-in-one (`IctAsset::MONITOR_HOST_TYPES` = `PC`, `AIO`); a
+computer can have several. A monitor is not a personally assigned type and has no UPS, processor or rack fields.
+
+| Column | Meaning |
+|---|---|
+| `ict_assets.host_asset_id` | the computer the monitor is connected to (`host()` / `monitors()`), NULL when not connected |
+| `ict_assets.screen_size_inches` | `decimal(4,1)`, optional, monitors only |
+
+A **spare** monitor (`IctAsset::scopeSpareMonitors()`) is Active, not connected, has no holder and is not marked general use.
+
+### The rules
+
+`MonitorLinkService` is the only writer of `host_asset_id` and the only place these rules live. It is called only by
+`AssetRecordService`, inside the save transaction, with the computer's row locked before its monitors. So the form, the
+computer's page, the issue-report popup, a stock check's Damaged result and its correction all behave the same.
+
+| When | What happens |
+|---|---|
+| Connecting | The computer must be a desktop or all-in-one, Active or In Repair, in the monitor's region; the monitor must be Active. Only a link that changes is judged. Needs `assets.edit`. A computer or monitor outside the user's region answers 404 |
+| While connected | The monitor takes the computer's region, district, department, actual location, general use and holder, on every save of the computer |
+| The computer's holder changes | The monitor's holder changes with it, through `AssetAssignmentService`, as the same kind (reassigned or correction) |
+| That person is inactive, or outside a regional ICT user's region | The monitor is left unassigned and the user is warned. The computer is saved anyway |
+| The computer becomes Damaged or Retired, or stops being a desktop or all-in-one | Its monitors are released |
+| The computer is In Repair or Lost | The link stays. A monitor on a **Lost** computer is listed under Needs Attention |
+| The monitor becomes anything but Active, or stops being a monitor | It is released |
+
+**Released** means disconnected and with no holder. The "general use" flag it took from the computer is cleared too, so an
+Active released monitor counts as spare. Its status, district, department and actual location stay. When a person
+disconnects a monitor on its own form they may choose a new holder in the same save.
+
+A stock-check correction that gives a connected monitor a different holder or district does not apply them (they follow the
+computer) and says so in a warning.
+
+A connected monitor, and a computer with monitors, cannot be deleted.
+
+### History and audit
+
+Connecting and disconnecting write a history row on **both** devices (`ict_asset_transfers`, types `connected` and
+`disconnected`, `related_asset_id` = the other device) with a reason such as "Computer marked Damaged". The audit actions
+are `monitor_connect`, `monitor_disconnect` and `monitor_follow`, holding ids, a reason code and field names only.
+
+### On screen
+
+- **Monitor form:** "Connected to computer" search (computers the monitor could be connected to). While one is chosen,
+  holder, department, location, actual location and general use are read-only. The picker is not shown without `assets.edit`.
+- **Computer page:** a Monitors panel to list, disconnect, and connect a spare monitor.
+- After a save that releases monitors, a toast names them.
+- **Assets list:** filter *Monitors: connected / spare*, a screen size filter (only sizes that exist in what the user can
+  see), and the columns **Screen Size** and **Connected To** (in the Excel and PDF export too). They are on by default; a
+  saved or bookmarked column selection does not gain them by itself.
+- **Dashboard:** no card or district column of their own. Monitors are not counted as computers, but the district
+  breakdown's *Total Assets* includes them.
+
+**Screen size:** 10 to 100 inches, at most one decimal (`IctAsset::screenSizeProblem()`, used by the form, the service and
+the upload). `AssetRecordService` clears it for any other type and stores a blank as NULL.
+
 ## Upload (Assets, Phones, Network)
 
 **Assets > Upload** (sidebar, and an "Upload ..." button on the Assets, Phones and Network lists) creates many records at
@@ -119,8 +178,9 @@ an error when Excel has already rounded it).
 
 ### Template columns (required marked *)
 
-- **Assets:** Asset Name*, Asset Type*, Manufacturer*, Model*, Serial Number*, Asset Tag, Department*, Location*, Actual
-  Location, Status, Status Reason (when Damaged), Assigned To (Staff ID), General Use, Purchase Date, Warranty Expires.
+- **Assets:** Asset Name*, Asset Type*, Manufacturer*, Model*, Screen Size (inches) (monitors only), Serial Number*, Asset
+  Tag, Department*, Location*, Actual Location, Status, Status Reason (when Damaged), Assigned To (Staff ID), General Use,
+  Purchase Date, Warranty Expires. The upload does not connect monitors to computers.
 - **Phones:** Asset Name*, Device Type*, Manufacturer*, Model*, Serial Number, IMEI, Status, Status Reason, Assigned To
   (Staff ID), General Use, Location, Actual Location (POS Terminal only), User Phone Number, Device Phone Number, Purchase
   Date. A Phone (type Ph) needs a

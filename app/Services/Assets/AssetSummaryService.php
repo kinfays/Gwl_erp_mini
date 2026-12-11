@@ -343,7 +343,8 @@ class AssetSummaryService
     }
 
     /**
-     * Assets that need someone's eye: status Damaged, a spoiled UPS, or an unresolved issue report linked to them.
+     * Assets that need someone's eye: status Damaged, a spoiled UPS, an unresolved issue report linked to them, or a
+     * monitor still connected to a computer that is Lost.
      * Newest-touched first; each row says why it is listed.
      *
      * @param Builder $assets region-scoped IctAsset query
@@ -357,10 +358,13 @@ class AssetSummaryService
             ->where(function (Builder $q) use ($unresolved) {
                 $q->where('status', IctAsset::STATUS_DAMAGED)
                     ->orWhere(fn (Builder $ups) => $ups->where('has_ups', true)->where('ups_status', IctAsset::UPS_STATUS_SPOILED))
-                    ->orWhereHas('issueReports', $unresolved);
+                    ->orWhereHas('issueReports', $unresolved)
+                    ->orWhere(fn (Builder $monitor) => $monitor
+                        ->where('asset_type', IctAsset::MONITOR_TYPE)
+                        ->whereHas('host', fn (Builder $host) => $host->where('status', IctAsset::STATUS_LOST)));
             })
             ->withCount(['issueReports as open_issues_count' => $unresolved])
-            ->with('district')
+            ->with(['district', 'host'])
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
             ->limit($limit)
@@ -375,6 +379,9 @@ class AssetSummaryService
                 }
                 if ($asset->open_issues_count > 0) {
                     $reasons[] = $asset->open_issues_count.' open '.($asset->open_issues_count === 1 ? 'issue' : 'issues');
+                }
+                if (IctAsset::isMonitorType($asset->asset_type) && $asset->host?->status === IctAsset::STATUS_LOST) {
+                    $reasons[] = 'Connected to a Lost computer';
                 }
 
                 return ['asset' => $asset, 'reasons' => $reasons];

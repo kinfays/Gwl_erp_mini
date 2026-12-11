@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Assets;
 
+use App\Livewire\Assets\Concerns\AnnouncesMonitorOutcome;
 use App\Livewire\Assets\Concerns\ScopesAssetsByActor;
 use App\Livewire\Concerns\EnforcesModuleAccess;
 use App\Models\IctAsset;
@@ -10,17 +11,26 @@ use App\Models\IctAssetAuditLine;
 use App\Models\IctAssetReplacementPolicy;
 use App\Services\Assets\AssetAssignmentService;
 use App\Services\Assets\AssetDashboardService;
+use App\Services\Assets\AssetListQuery;
+use App\Services\Assets\AssetRecordService;
+use App\Services\Assets\MonitorLinkService;
 use App\Services\Assets\RackService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Renderless;
 use Livewire\Component;
 
 /**
  * Read-only page for one device, whichever category it belongs to: identity, assignment, lifecycle dates, the repair
  * and issue trail, its change history and the stock-checks it has been through. Network passwords are never loaded.
+ * The two things it can change: marking an assignment row as a correction, and (on a desktop or all-in-one) connecting
+ * or disconnecting a monitor, which goes through AssetRecordService like any save.
  */
 class AssetDetail extends Component
 {
+    use AnnouncesMonitorOutcome;
     use EnforcesModuleAccess;
     use ScopesAssetsByActor;
 
@@ -41,6 +51,117 @@ class AssetDetail extends Component
     public ?int $correctingId = null;
 
     public string $correctionCode = '';
+
+    /** The spare monitor picked in the "Connect a spare monitor" field. */
+    public ?int $spareMonitorId = null;
+
+    /** assets.edit, on a device the actor may change (their own region for a scoped ICT user). */
+    protected function canManageMonitors(?int $regionId): bool
+    {
+        $user = $this->actor();
+
+        return ($user->hasRoles('super_admin') || $user->hasPermission('assets.edit')) && $this->actorCanModifyInRegion($regionId);
+    }
+
+    /** This page's computer, re-read inside the actor's write scope; 404 outside it, 403 without assets.edit. */
+    protected function computerForWriting(): IctAsset
+    {
+        $user = $this->actor();
+        abort_unless($user->hasRoles('super_admin') || $user->hasPermission('assets.edit'), 403);
+
+        return $this->scopeAssetsForActor(IctAsset::query())
+            ->where('device_category', IctAsset::DEVICE_CATEGORY_ASSET)
+            ->findOrFail($this->assetId);
+    }
+
+    /**
+     * Spare monitors in this computer's region, 20 at most. The save judges the posted id again.
+     *
+     * @return array<int, array{value: int, label: string, description: string}>
+     */
+    #[Renderless]
+    public function searchSpareMonitors(string $term = ''): array
+    {
+        $computer = $this->computerForWriting();
+        $term = trim(mb_substr($term, 0, 100));
+
+        return $this->scopeAssetsForActor(IctAsset::query())
+            ->spareMonitors()
+            ->where('device_category', IctAsset::DEVICE_CATEGORY_ASSET)
+            ->where('region_id', $computer->region_id ?? 0)
+            ->when($term !== '', function (Builder $query) use ($term) {
+                $like = AssetListQuery::like($term);
+
+                $query->where(fn (Builder $inner) => $inner
+                    ->whereRaw("asset_name LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("serial_number LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("tag_no LIKE ? ESCAPE '!'", [$like]));
+            })
+            ->with('district')
+            ->orderBy('asset_name')
+            ->limit(20)
+            ->get()
+            ->map(fn (IctAsset $monitor) => [
+                'value' => $monitor->id,
+                'label' => (string) $monitor->asset_name,
+                'description' => implode(' · ', array_filter([
+                    'Serial: '.($monitor->serial_number ?: 'none'),
+                    $monitor->screen_size_inches ? IctAsset::formatScreenSize($monitor->screen_size_inches).'"' : null,
+                    $monitor->district?->district_name,
+                ])),
+            ])
+            ->all();
+    }
+
+    public function connectMonitor(AssetRecordService $records): void
+    {
+        $computer = $this->computerForWriting();
+        $this->resetErrorBag('spareMonitorId');
+
+        if (! $this->spareMonitorId) {
+            $this->addError('spareMonitorId', 'Pick a spare monitor first.');
+
+            return;
+        }
+
+        $monitor = $this->scopeAssetsForActor(IctAsset::query())
+            ->where('device_category', IctAsset::DEVICE_CATEGORY_ASSET)
+            ->findOrFail($this->spareMonitorId);
+
+        // This field offers spare monitors only; one taken or changed since it was listed is not silently moved.
+        if (! IctAsset::query()->spareMonitors()->whereKey($monitor->id)->exists()) {
+            $this->addError('spareMonitorId', "{$monitor->asset_name} is no longer a spare monitor.");
+
+            return;
+        }
+
+        try {
+            $records->save(['host_asset_id' => $computer->id], IctAsset::DEVICE_CATEGORY_ASSET, $monitor);
+        } catch (ValidationException $e) {
+            $this->addError('spareMonitorId', $e->errors()[MonitorLinkService::FIELD][0] ?? collect($e->errors())->flatten()->first());
+
+            return;
+        }
+
+        $this->spareMonitorId = null;
+        $this->dispatch('toast', type: 'success', message: "{$monitor->asset_name} connected.");
+        $this->announceMonitorOutcome($records->monitorOutcome());
+    }
+
+    public function disconnectMonitor(int $monitorId, AssetRecordService $records): void
+    {
+        $computer = $this->computerForWriting();
+
+        // Only a monitor of THIS computer: an id from the browser is never trusted on its own.
+        $monitor = $this->scopeAssetsForActor(IctAsset::query())
+            ->where('host_asset_id', $computer->id)
+            ->findOrFail($monitorId);
+
+        $records->save(['host_asset_id' => null], IctAsset::DEVICE_CATEGORY_ASSET, $monitor);
+
+        $this->dispatch('toast', type: 'success', message: "{$monitor->asset_name} disconnected. It is now unassigned.");
+        $this->announceMonitorOutcome($records->monitorOutcome());
+    }
 
     protected function canCorrectAssignments(): bool
     {
@@ -87,7 +208,7 @@ class AssetDetail extends Component
     public function render()
     {
         $asset = IctAsset::query()
-            ->with(['assetModel.manufacturer', 'assignedTo', 'previousAssignment.employee', 'department', 'district', 'region', 'rack'])
+            ->with(['assetModel.manufacturer', 'assignedTo', 'previousAssignment.employee', 'department', 'district', 'region', 'rack', 'host', 'monitors.assetModel.manufacturer'])
             ->findOrFail($this->assetId);
 
         $category = $asset->device_category;
@@ -112,12 +233,17 @@ class AssetDetail extends Component
             // Same viewing rule as the asset itself (mount() already refused anyone who may not see this device).
             'assignments' => $asset->assignments()->with(['employee', 'recordedBy'])->limit(100)->get(),
             'canViewRacks' => RackService::mayView($this->actor()),
+            'showMonitorsPanel' => $category === IctAsset::DEVICE_CATEGORY_ASSET
+                && (IctAsset::isMonitorHostType($asset->asset_type) || $asset->monitors->isNotEmpty()),
+            'canManageMonitors' => $this->canManageMonitors($asset->region_id),
+            'canConnectMonitor' => IctAsset::isMonitorHostType($asset->asset_type)
+                && in_array($asset->status, IctAsset::MONITOR_CONNECTABLE_STATUSES, true),
             'canCorrectAssignments' => $this->canCorrectAssignments(),
             'correctionCodes' => IctAssetAssignment::CORRECTION_CODES,
             'maintenance' => $asset->maintenanceLogs()->latest()->limit(25)->get(),
             'maintenanceTotal' => $asset->maintenanceLogs()->count(),
             'issues' => $asset->issueReports()->latest()->limit(25)->get(),
-            'transfers' => $asset->transfers()->with(['fromEmployee', 'toEmployee', 'fromDistrict', 'toDistrict', 'relatedAsset'])->limit(50)->get(),
+            'transfers' => $asset->transfers()->with(['asset', 'fromEmployee', 'toEmployee', 'fromDistrict', 'toDistrict', 'relatedAsset'])->limit(50)->get(),
             'auditLines' => IctAssetAuditLine::query()
                 ->where('ict_asset_id', $asset->id)
                 ->whereNotNull('result')

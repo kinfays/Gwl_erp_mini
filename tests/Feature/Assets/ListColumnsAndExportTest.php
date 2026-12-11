@@ -135,8 +135,8 @@ class ListColumnsAndExportTest extends TestCase
         $manifest = AssetListColumns::manifest(AssetListColumns::NETWORK);
 
         // No parameter: the defaults (credentials is off by default).
-        $this->assertSame(['device', 'type_model', 'network', 'location', 'status', 'actions'], ListColumns::resolve($manifest, ''));
-        $this->assertSame(['device', 'type_model', 'network', 'location', 'status', 'actions'], ListColumns::resolve($manifest, null));
+        $this->assertSame(['device', 'type_model', 'network', 'phone_number', 'location', 'status', 'actions'], ListColumns::resolve($manifest, ''));
+        $this->assertSame(['device', 'type_model', 'network', 'phone_number', 'location', 'status', 'actions'], ListColumns::resolve($manifest, null));
 
         // Unknown keys are ignored, order follows the manifest, locked columns are always there.
         $this->assertSame(['device', 'status', 'actions'], ListColumns::resolve($manifest, 'status,<script>,../etc,nonsense'));
@@ -146,7 +146,7 @@ class ListColumnsAndExportTest extends TestCase
         $this->assertSame(['device', 'status', 'actions'], ListColumns::resolve($manifest, 'status'));
 
         // Nothing valid in it: back to the defaults rather than an empty table.
-        $this->assertSame(['device', 'type_model', 'network', 'location', 'status', 'actions'], ListColumns::resolve($manifest, 'bogus,more-bogus'));
+        $this->assertSame(['device', 'type_model', 'network', 'phone_number', 'location', 'status', 'actions'], ListColumns::resolve($manifest, 'bogus,more-bogus'));
     }
 
     public function test_the_column_manifests_match_the_decided_locked_and_toggleable_keys(): void
@@ -155,11 +155,11 @@ class ListColumnsAndExportTest extends TestCase
         $toggleable = fn (string $list) => array_keys(array_filter(AssetListColumns::manifest($list), fn ($c) => ! ($c['locked'] ?? false)));
 
         $this->assertSame(['asset', 'actions'], $locked('assets'));
-        $this->assertSame(['type_model', 'processor', 'department', 'location', 'assigned_to', 'status', 'ups'], $toggleable('assets'));
+        $this->assertSame(['type_model', 'processor', 'screen_size', 'department', 'location', 'assigned_to', 'connected_to', 'status', 'ups'], $toggleable('assets'));
         $this->assertSame(['device', 'actions'], $locked('phones'));
-        $this->assertSame(['type_model', 'numbers', 'assigned_to', 'status'], $toggleable('phones'));
+        $this->assertSame(['type_model', 'numbers', 'assigned_to', 'actual_location', 'status'], $toggleable('phones'));
         $this->assertSame(['device', 'actions'], $locked('network'));
-        $this->assertSame(['type_model', 'network', 'credentials', 'location', 'status'], $toggleable('network'));
+        $this->assertSame(['type_model', 'network', 'phone_number', 'credentials', 'location', 'status'], $toggleable('network'));
         $this->assertSame(['title', 'actions'], $locked('reports'));
         $this->assertSame(['type', 'asset', 'location', 'status', 'date_solved'], $toggleable('reports'));
 
@@ -171,7 +171,7 @@ class ListColumnsAndExportTest extends TestCase
         $this->asset(['asset_name' => 'Wide', 'asset_type' => 'PC']);
 
         // Defaults first: Livewire's test helper keeps query parameters set by an earlier call.
-        $this->assertSame(['Asset', 'Type / Model', 'Processor', 'Department', 'Location', 'Assigned To', 'Status', 'UPS', 'Action'], $this->tableHeaders(Livewire::test(AssetsList::class)->html()));
+        $this->assertSame(['Asset', 'Type / Model', 'Processor', 'Screen Size', 'Department', 'Location', 'Assigned To', 'Connected To', 'Status', 'UPS', 'Action'], $this->tableHeaders(Livewire::test(AssetsList::class)->html()));
 
         Livewire::withQueryParams(['cols' => 'asset,status,bogus'])->test(AssetsList::class)
             ->assertViewHas('visibleColumns', ['asset', 'status', 'actions']);
@@ -183,9 +183,9 @@ class ListColumnsAndExportTest extends TestCase
     {
         Livewire::test(AssetsList::class)
             ->call('toggleColumn', 'status')
-            ->assertSet('colsParam', 'asset,type_model,processor,department,location,assigned_to,ups,actions')
+            ->assertSet('colsParam', 'asset,type_model,processor,screen_size,department,location,assigned_to,connected_to,ups,actions')
             ->call('toggleColumn', 'status')
-            ->assertSet('colsParam', 'asset,type_model,processor,department,location,assigned_to,status,ups,actions')
+            ->assertSet('colsParam', 'asset,type_model,processor,screen_size,department,location,assigned_to,connected_to,status,ups,actions')
             ->call('toggleColumn', 'asset')
             ->call('toggleColumn', 'actions')
             ->call('toggleColumn', 'not_a_column')
@@ -237,7 +237,7 @@ class ListColumnsAndExportTest extends TestCase
         Livewire::test(AssetsList::class)
             ->assertViewHas('columnMode', 'default')
             ->call('showAllColumns')
-            ->assertSet('colsParam', 'asset,type_model,processor,department,location,assigned_to,status,ups,actions')
+            ->assertSet('colsParam', 'asset,type_model,processor,screen_size,department,location,assigned_to,connected_to,status,ups,actions')
             ->assertViewHas('columnMode', 'all')
             ->call('toggleColumn', 'ups')
             ->assertViewHas('columnMode', 'custom')
@@ -395,7 +395,7 @@ class ListColumnsAndExportTest extends TestCase
 
         // No cols parameter: every default column except actions.
         $all = $this->readSheet($this->get(route('assets.assets.export.excel')));
-        $this->assertSame(['Asset Name', 'Serial Number', 'Asset Tag', 'Type', 'Manufacturer', 'Model', 'Processor', 'Department', 'District', 'Region', 'Actual Location', 'Assigned To', 'Status', 'On UPS', 'UPS Condition'], $all[0]);
+        $this->assertSame(['Asset Name', 'Serial Number', 'Asset Tag', 'Type', 'Manufacturer', 'Model', 'Processor', 'Screen Size (inches)', 'Department', 'District', 'Region', 'Actual Location', 'Assigned To', 'Connected To', 'Status', 'On UPS', 'UPS Condition'], $all[0]);
     }
 
     public function test_pdf_has_only_the_selected_columns_headings_and_rows(): void
@@ -430,14 +430,14 @@ class ListColumnsAndExportTest extends TestCase
         $this->assertSame(['Lap', 'SP-1', null, 'Laptop', 'Dell', 'Latitude 5420', 'Ultra 7'], array_slice($assets[1], 0, 7));
 
         $phones = $this->readSheet($this->get(route('assets.phones.export.excel')));
-        $this->assertSame(['Device Name', 'Serial Number', 'IMEI', 'Type', 'Model', 'Device Number', 'User Number', 'Assigned To', 'Status'], $phones[0]);
+        $this->assertSame(['Device Name', 'Serial Number', 'IMEI', 'Type', 'Model', 'Device Number', 'User Number', 'Assigned To', 'Actual Location', 'Status'], $phones[0]);
         $this->assertSame(['Phone', 'SP-2', '3569'], array_slice($phones[1], 0, 3));
         $this->assertSame(['0200000001', '0200000002'], array_slice($phones[1], 5, 2));
 
         $network = $this->readSheet($this->get(route('assets.network.export.excel')));
-        $this->assertSame(['Device Name', 'Serial Number', 'Type', 'Model', 'IP Address', 'SSID', 'District', 'Location Note', 'Status'], $network[0]);
+        $this->assertSame(['Device Name', 'Serial Number', 'Type', 'Model', 'IP Address', 'SSID', 'Phone Number', 'District', 'Location Note', 'Status'], $network[0]);
         $this->assertSame(['10.1.1.1', 'NET'], array_slice($network[1], 4, 2));
-        $this->assertSame('Server room', $network[1][7]);
+        $this->assertSame('Server room', $network[1][8]);
 
         $reports = $this->readSheet($this->get(route('assets.reports.export.excel')));
         $this->assertSame(['Title', 'Issue Type', 'Issue Subtype', 'Linked Asset', 'Asset Serial Number', 'District', 'Region', 'Status', 'Date Solved'], $reports[0]);
@@ -594,7 +594,7 @@ class ListColumnsAndExportTest extends TestCase
         $this->assertSame($this->admin->id, $excel->user_id);
 
         $pdf = AuditLog::query()->where('action', 'export_assets_pdf')->firstOrFail();
-        $this->assertSame(['asset', 'type_model', 'processor', 'department', 'location', 'assigned_to', 'status', 'ups'], $pdf->new_values['columns']);
+        $this->assertSame(['asset', 'type_model', 'processor', 'screen_size', 'department', 'location', 'assigned_to', 'connected_to', 'status', 'ups'], $pdf->new_values['columns']);
 
         $this->assertSame(0, AuditLog::query()->where('action', 'export_phones_excel')->firstOrFail()->new_values['rows']);
         $this->assertSame('ict_asset_issue_reports', AuditLog::query()->where('action', 'export_issue_reports_excel')->firstOrFail()->target_type);

@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Assets;
 
+use App\Livewire\Assets\Concerns\AnnouncesMonitorOutcome;
 use App\Livewire\Assets\Concerns\ExportsAssetLists;
 use App\Livewire\Assets\Concerns\ScopesAssetsByActor;
 use App\Livewire\Assets\Concerns\SearchesAssetPicker;
@@ -25,6 +26,7 @@ use Livewire\WithPagination;
 
 class IssueReports extends Component
 {
+    use AnnouncesMonitorOutcome;
     use EnforcesModuleAccess;
     use ExportsAssetLists;
     use HasSelectableColumns;
@@ -256,6 +258,7 @@ class IssueReports extends Component
         ], $asset->device_category, $asset);
 
         $this->dispatch('toast', type: 'success', message: $asset->asset_name.' marked '.$this->statusPromptChoice.'.');
+        $this->announceMonitorOutcome($records->monitorOutcome());
         $this->dismissStatusPrompt();
     }
 

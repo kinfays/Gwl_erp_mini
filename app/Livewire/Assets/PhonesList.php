@@ -178,7 +178,7 @@ class PhonesList extends Component
             ->find($assetId);
 
         return $asset
-            ? $asset->transfers()->with(['fromEmployee', 'toEmployee', 'fromDistrict', 'toDistrict', 'relatedAsset'])->limit(50)->get()
+            ? $asset->transfers()->with(['asset', 'fromEmployee', 'toEmployee', 'fromDistrict', 'toDistrict', 'relatedAsset'])->limit(50)->get()
             : collect();
     }
 

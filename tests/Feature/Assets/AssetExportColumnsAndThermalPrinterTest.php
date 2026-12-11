@@ -103,7 +103,7 @@ class AssetExportColumnsAndThermalPrinterTest extends TestCase
         $sheet = IOFactory::load($response->baseResponse->getFile()->getPathname())->getActiveSheet()->toArray(null, false, false, false);
 
         $this->assertSame(
-            ['Asset Name', 'Serial Number', 'Asset Tag', 'Type', 'Manufacturer', 'Model', 'Processor', 'Department', 'District', 'Region', 'Actual Location', 'Assigned To', 'Status', 'On UPS', 'UPS Condition'],
+            ['Asset Name', 'Serial Number', 'Asset Tag', 'Type', 'Manufacturer', 'Model', 'Processor', 'Screen Size (inches)', 'Department', 'District', 'Region', 'Actual Location', 'Assigned To', 'Connected To', 'Status', 'On UPS', 'UPS Condition'],
             $sheet[0]
         );
 

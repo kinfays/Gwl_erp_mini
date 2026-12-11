@@ -20,6 +20,20 @@
                 <div><dt>Serial number</dt><dd class="mono">{{ $dash($asset->serial_number) }}</dd></div>
                 <div><dt>Asset tag</dt><dd class="mono">{{ $dash($asset->tag_no) }}</dd></div>
                 <div><dt>Status</dt><dd>{{ $asset->status }}@if ($asset->status_reason) &mdash; {{ $asset->status_reason }}@endif</dd></div>
+                @if (App\Models\IctAsset::isMonitorType($asset->asset_type))
+                    <div><dt>Screen size</dt><dd>{{ $asset->screen_size_inches ? App\Models\IctAsset::formatScreenSize($asset->screen_size_inches).' inches' : '—' }}</dd></div>
+                    <div>
+                        <dt>Connected to</dt>
+                        <dd>
+                            @if ($asset->host)
+                                <a href="{{ route('assets.show', $asset->host) }}">{{ $asset->host->asset_name }}</a>
+                                <span class="ui-person-sub">Holder, department and location follow this computer.</span>
+                            @else
+                                Not connected
+                            @endif
+                        </dd>
+                    </div>
+                @endif
                 @if (App\Models\IctAsset::supportsUps($asset->device_category, $asset->asset_type))
                     <div><dt>UPS</dt><dd>{{ $asset->has_ups ? ($asset->ups_status ?: 'Yes') : 'No UPS' }}@if ($asset->has_ups && $asset->ups_notes) <span class="ui-person-sub">{{ $asset->ups_notes }}</span>@endif</dd></div>
                 @endif
@@ -111,6 +125,60 @@
             @endif
         </dl>
     </x-ui.card>
+
+    @if ($showMonitorsPanel)
+        <x-ui.card title="Monitors" description="Monitors connected to this computer. They follow its holder, department and location." :padded="false" class="dash-row">
+            <x-ui.table label="Connected monitors" :sticky="false">
+                <x-slot:head>
+                    <tr>
+                        <th>Monitor</th>
+                        <th>Screen size</th>
+                        <th>Model</th>
+                        <th>Status</th>
+                        @if ($canManageMonitors)<th><span class="sr-only">Actions</span></th>@endif
+                    </tr>
+                </x-slot:head>
+                @forelse ($asset->monitors as $monitor)
+                    <tr wire:key="monitor-{{ $monitor->id }}">
+                        <td>
+                            <span class="ui-cell-stack">
+                                <a href="{{ route('assets.show', $monitor) }}" class="ui-person-name">{{ $monitor->asset_name }}</a>
+                                <span class="ui-person-sub mono">{{ $monitor->serial_number ?: 'No serial' }}</span>
+                            </span>
+                        </td>
+                        <td class="nowrap">{{ $monitor->screen_size_inches ? App\Models\IctAsset::formatScreenSize($monitor->screen_size_inches).'"' : '—' }}</td>
+                        <td>{{ $monitor->assetModel ? trim(($monitor->assetModel->manufacturer?->name ?? '').' '.$monitor->assetModel->name) : '—' }}</td>
+                        <td><x-ui.status-pill domain="asset" :status="$monitor->status" /></td>
+                        @if ($canManageMonitors)
+                            <td class="nowrap">
+                                <button type="button" class="btn btn-ghost btn-sm" wire:click="disconnectMonitor({{ $monitor->id }})" wire:confirm="Disconnect this monitor? It will be left unassigned." wire:loading.attr="disabled">Disconnect</button>
+                            </td>
+                        @endif
+                    </tr>
+                @empty
+                    <x-ui.empty-row :colspan="$canManageMonitors ? 5 : 4" icon="laptop" title="No monitors connected." />
+                @endforelse
+            </x-ui.table>
+
+            @if ($canManageMonitors && $canConnectMonitor)
+                <div class="ui-card-body">
+                    <div class="ui-form-grid">
+                        <x-form.searchable-select
+                            label="Connect a spare monitor"
+                            model="spareMonitorId"
+                            search="searchSpareMonitors"
+                            :reset-key="$asset->monitors->pluck('id')->implode(',')"
+                            placeholder="Search spare monitors by name, serial or tag"
+                            empty-text="No spare monitors in this region"
+                        />
+                        <div class="ui-actions">
+                            <button type="button" class="btn btn-primary" wire:click="connectMonitor" wire:loading.attr="disabled" wire:target="connectMonitor">Connect</button>
+                        </div>
+                    </div>
+                </div>
+            @endif
+        </x-ui.card>
+    @endif
 
     <x-ui.card title="Assignment history" description="Everyone who has held this device, newest first. A correction is an entry that was picked by mistake; it is never shown as the previous holder." :padded="false" class="dash-row">
         <x-ui.table label="Assignment history" :sticky="false">

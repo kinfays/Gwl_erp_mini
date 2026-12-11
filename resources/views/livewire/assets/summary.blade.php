@@ -18,7 +18,7 @@
     </x-ui.page-header>
 
     @if ($needsAttention->isNotEmpty())
-        <x-ui.card title="Needs Attention" description="Damaged, on a spoiled UPS, or with an unresolved issue report. Newest activity first." :padded="false" class="dash-row">
+        <x-ui.card title="Needs Attention" description="Damaged, on a spoiled UPS, with an unresolved issue report, or a monitor connected to a Lost computer. Newest activity first." :padded="false" class="dash-row">
             <x-ui.table label="Assets needing attention" :sticky="false">
                 <x-slot:head>
                     <tr>

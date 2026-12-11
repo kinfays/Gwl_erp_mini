@@ -12,12 +12,17 @@ class IctAssetTransfer extends Model
     public const TYPE_STATUS_CHANGE = 'status_change';
     public const TYPE_DISTRICT_CHANGE = 'district_change';
     public const TYPE_REPLACEMENT = 'replacement';
+    /** A monitor and a computer: one row on each of the two, with the other as related_asset_id. */
+    public const TYPE_CONNECTED = 'connected';
+    public const TYPE_DISCONNECTED = 'disconnected';
 
     public const TYPES = [
         self::TYPE_ASSIGNMENT_CHANGE,
         self::TYPE_STATUS_CHANGE,
         self::TYPE_DISTRICT_CHANGE,
         self::TYPE_REPLACEMENT,
+        self::TYPE_CONNECTED,
+        self::TYPE_DISCONNECTED,
     ];
 
     protected $table = 'ict_asset_transfers';
@@ -79,9 +84,11 @@ class IctAssetTransfer extends Model
     /** Plain-language line for the History list, e.g. "Status changed: Active -> Damaged (faulty power button)". */
     public function summary(): string
     {
-        $reason = filled($this->reason) ? ' ('.trim($this->reason).')' : '';
+        // "Connected to computer X (Connected by a user)" would say it twice, so a connection shows no reason.
+        $reason = filled($this->reason) && $this->transfer_type !== self::TYPE_CONNECTED ? ' ('.trim($this->reason).')' : '';
 
         return match ($this->transfer_type) {
+            self::TYPE_CONNECTED, self::TYPE_DISCONNECTED => $this->connectionLine(),
             self::TYPE_ASSIGNMENT_CHANGE => match (true) {
                 $this->from_employee_id && $this->to_employee_id => 'Reassigned from '.$this->employeeName('fromEmployee').' to '.$this->employeeName('toEmployee'),
                 (bool) $this->to_employee_id => 'Assigned to '.$this->employeeName('toEmployee'),
@@ -93,6 +100,33 @@ class IctAssetTransfer extends Model
             self::TYPE_REPLACEMENT => 'Replacement linked to '.($this->relatedAsset?->asset_name ?: 'another device'),
             default => ucfirst(str_replace('_', ' ', (string) $this->transfer_type)),
         }.$reason;
+    }
+
+    /**
+     * The same event reads differently on its two sides: the monitor's history names the computer, the computer's names
+     * the monitor. Which side a row is on comes from the two devices' types; either may have changed type since (that is
+     * one reason for a disconnect), and when the types no longer tell them apart the line names the other device only.
+     */
+    private function connectionLine(): string
+    {
+        $mine = $this->asset?->asset_type;
+        $theirs = $this->relatedAsset?->asset_type;
+        $name = $this->relatedAsset?->asset_name ?: 'another device';
+        $connected = $this->transfer_type === self::TYPE_CONNECTED;
+
+        $onMonitor = match (true) {
+            IctAsset::isMonitorType($mine) && IctAsset::isMonitorType($theirs),
+            IctAsset::isMonitorHostType($mine) && IctAsset::isMonitorHostType($theirs) => null,
+            IctAsset::isMonitorType($mine), IctAsset::isMonitorHostType($theirs) => true,
+            IctAsset::isMonitorHostType($mine), IctAsset::isMonitorType($theirs) => false,
+            default => null,
+        };
+
+        return match ($onMonitor) {
+            true => ($connected ? 'Connected to computer ' : 'Disconnected from computer ').$name,
+            false => 'Monitor '.$name.($connected ? ' connected' : ' disconnected'),
+            null => ($connected ? 'Connected to ' : 'Disconnected from ').$name,
+        };
     }
 
     private function employeeName(string $relation): string

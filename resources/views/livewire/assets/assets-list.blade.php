@@ -44,6 +44,20 @@
                     <option value="{{ $value }}">{{ $label }}</option>
                 @endforeach
             </select>
+            <select wire:model.live="monitors" class="form-input" aria-label="Monitors">
+                <option value="">All devices</option>
+                @foreach ($monitorFilters as $value => $label)
+                    <option value="{{ $value }}">{{ $label }}</option>
+                @endforeach
+            </select>
+            @if ($screenSizes !== [] || $screen !== '')
+                <select wire:model.live="screen" class="form-input" aria-label="Screen size">
+                    <option value="">All screen sizes</option>
+                    @foreach ($screenSizes as $size)
+                        <option value="{{ $size }}">{{ $size }}-inch monitors</option>
+                    @endforeach
+                </select>
+            @endif
             <select wire:model.live="perPage" class="form-input" aria-label="Rows per page">
                 <option value="15">15 per page</option>
                 <option value="30">30 per page</option>
@@ -76,6 +90,9 @@
                         @if (in_array('processor', $visibleColumns))
                             <th>Processor</th>
                         @endif
+                        @if (in_array('screen_size', $visibleColumns))
+                            <th>Screen Size</th>
+                        @endif
                         @if (in_array('department', $visibleColumns))
                             <th>Department</th>
                         @endif
@@ -84,6 +101,9 @@
                         @endif
                         @if (in_array('assigned_to', $visibleColumns))
                             <th>Assigned To</th>
+                        @endif
+                        @if (in_array('connected_to', $visibleColumns))
+                            <th>Connected To</th>
                         @endif
                         @if (in_array('status', $visibleColumns))
                             <th>Status</th>
@@ -126,6 +146,13 @@
                             @endif
                         </td>
                         @endif
+                        @if (in_array('screen_size', $visibleColumns))
+                            <td class="nowrap">
+                                @if (App\Models\IctAsset::isMonitorType($asset->asset_type))
+                                    {{ $asset->screen_size_inches ? App\Models\IctAsset::formatScreenSize($asset->screen_size_inches).'"' : '—' }}
+                                @endif
+                            </td>
+                        @endif
                         @if (in_array('department', $visibleColumns))
                             <td>{{ $asset->department?->department_name ?: '—' }}</td>
                         @endif
@@ -139,6 +166,15 @@
                         @endif
                         @if (in_array('assigned_to', $visibleColumns))
                             <td @class(['nowrap', 'cell-muted' => ! $asset->assignedTo && ! $asset->is_general_use])><x-assets.assignee :asset="$asset" /></td>
+                        @endif
+                        @if (in_array('connected_to', $visibleColumns))
+                            <td>
+                                @if ($asset->host)
+                                    <a href="{{ route('assets.show', $asset->host) }}">{{ $asset->host->asset_name }}</a>
+                                @elseif (App\Models\IctAsset::isMonitorType($asset->asset_type))
+                                    <span class="cell-muted">Not connected</span>
+                                @endif
+                            </td>
                         @endif
                         @if (in_array('status', $visibleColumns))
                             <td><x-ui.status-pill domain="asset" :status="$asset->status" /></td>
@@ -213,19 +249,46 @@
                 </div>
                 <x-assets.add-model-panel :can="$canAddModel" :open="$showNewModel" :asset-type="$form['asset_type']" :types="$assetTypes" :manufacturers="$newModelManufacturers" />
 
-                <div class="field-check">
-                    <x-ui.checkbox label="General use (not assigned to a person)" description="Shared by several people, for example a printer or a shared PC" wire:model.live="form.is_general_use" id="f-form-is-general-use" />
-                </div>
-                @unless ($form['is_general_use'])
-                    <x-form.searchable-select
-                        label="Assigned To"
-                        model="form.assigned_to_employee_id"
-                        search="searchEmployees"
-                        :initial-label="$assignedToLabel"
-                        placeholder="Unassigned: search by name or staff ID"
-                        :live="true"
-                    />
-                @endunless
+                @if ($formIsMonitor)
+                    @if ($canLinkMonitors)
+                        <x-form.searchable-select
+                            label="Connected to computer"
+                            model="form.host_asset_id"
+                            search="searchComputers"
+                            :initial-label="$monitorHost?->asset_name ?? ''"
+                            :reset-key="$editingAssetId"
+                            placeholder="Not connected: search a desktop or all-in-one"
+                            hint="Only an Active monitor can be connected, to a computer in its region that is Active or In Repair."
+                            :live="true"
+                        />
+                    @endif
+                    <x-ui.input label="Screen size (inches)" type="number" step="0.1" min="10" max="100" wire:model.defer="form.screen_size_inches" hint="Optional, for example 23.8" />
+                @endif
+
+                @if ($monitorHost)
+                    <div class="span-2">
+                        <p class="ui-hint">
+                            These follow the computer {{ $monitorHost->asset_name }}. Change them there, or disconnect the monitor.
+                            A status other than Active disconnects and unassigns it.
+                        </p>
+                    </div>
+                    <x-ui.input label="Assigned To" id="f-follow-holder" :value="$monitorHost->assigneeLabel() ?: 'Nobody'" disabled :error="false" />
+                    <x-ui.input label="General use" id="f-follow-general" :value="$monitorHost->is_general_use ? 'Yes' : 'No'" disabled :error="false" />
+                @else
+                    <div class="field-check">
+                        <x-ui.checkbox label="General use (not assigned to a person)" description="Shared by several people, for example a printer or a shared PC" wire:model.live="form.is_general_use" id="f-form-is-general-use" />
+                    </div>
+                    @unless ($form['is_general_use'])
+                        <x-form.searchable-select
+                            label="Assigned To"
+                            model="form.assigned_to_employee_id"
+                            search="searchEmployees"
+                            :initial-label="$assignedToLabel"
+                            placeholder="Unassigned: search by name or staff ID"
+                            :live="true"
+                        />
+                    @endunless
+                @endif
                 <x-ui.input label="Previous Assigned" id="f-previous-assigned" :value="$previousAssignedLabel ?: 'None'" disabled :error="false" />
                 <x-assets.assignment-change :show="$askAssignmentChange" />
 
@@ -234,20 +297,26 @@
                         <option value="{{ $option }}">{{ $option }}</option>
                     @endforeach
                 </x-ui.select>
-                <x-ui.select label="Location" wire:model.defer="form.district_id" :hint="$locationHint">
-                    <option value="">Select location</option>
-                    @foreach ($formDistricts as $district)
-                        <option value="{{ $district->id }}">{{ $district->district_name }}</option>
-                    @endforeach
-                </x-ui.select>
-                <x-ui.input label="Actual Location" wire:model.defer="form.actual_location" placeholder="e.g. Server Room, 2nd Floor" />
+                @if ($monitorHost)
+                    <x-ui.input label="Location" id="f-follow-district" :value="$monitorHost->district?->district_name ?: 'No location'" disabled :error="false" />
+                    <x-ui.input label="Actual Location" id="f-follow-actual-location" :value="$monitorHost->actual_location ?: 'Not recorded'" disabled :error="false" />
+                    <x-ui.input label="Department" id="f-follow-department" :value="$monitorHost->department?->department_name ?: 'No department'" disabled :error="false" />
+                @else
+                    <x-ui.select label="Location" wire:model.defer="form.district_id" :hint="$locationHint">
+                        <option value="">Select location</option>
+                        @foreach ($formDistricts as $district)
+                            <option value="{{ $district->id }}">{{ $district->district_name }}</option>
+                        @endforeach
+                    </x-ui.select>
+                    <x-ui.input label="Actual Location" wire:model.defer="form.actual_location" placeholder="e.g. Server Room, 2nd Floor" />
 
-                <x-ui.select label="Department" wire:model.defer="form.department_id">
-                    <option value="">Select department</option>
-                    @foreach ($departments as $department)
-                        <option value="{{ $department->id }}">{{ $department->department_name }}</option>
-                    @endforeach
-                </x-ui.select>
+                    <x-ui.select label="Department" wire:model.defer="form.department_id">
+                        <option value="">Select department</option>
+                        @foreach ($departments as $department)
+                            <option value="{{ $department->id }}">{{ $department->department_name }}</option>
+                        @endforeach
+                    </x-ui.select>
+                @endif
                 <x-ui.input label="Asset Tag" wire:model.defer="form.tag_no" class="mono" placeholder="GWCL/FOE/YEAR/NUMBER" maxlength="100" />
 
                 <x-ui.input label="Date" type="date" wire:model.defer="form.purchased_at" />

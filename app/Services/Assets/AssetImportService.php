@@ -56,6 +56,8 @@ class AssetImportService
         'asset_type' => ['Asset Type', true, 'Laptop'],
         'manufacturer' => ['Manufacturer', true, 'Dell'],
         'model' => ['Model', true, 'Latitude 5420'],
+        // Monitors only. No example value: the example row is a laptop.
+        'screen_size' => ['Screen Size (inches)', false, ''],
         'serial_number' => ['Serial Number', true, 'SN12345678'],
         'asset_tag' => ['Asset Tag', false, 'GWCL/FOE/2026/001'],
         'department' => ['Department', true, 'Finance'],
@@ -661,6 +663,20 @@ class AssetImportService
             }
         }
 
+        // Screen size (assets only): a monitor's, by the same rule as the form (IctAsset::screenSizeProblem).
+        $screen = trim($cells['screen_size'] ?? '');
+        $screenSize = null;
+
+        if ($screen !== '') {
+            if ($type && ! IctAsset::isMonitorType($type)) {
+                $fail('screen_size', $this->onlyFor($profile, 'screen_size', [IctAsset::MONITOR_TYPE], $type));
+            } elseif ($problem = IctAsset::screenSizeProblem($screen)) {
+                $fail('screen_size', 'Screen Size "'.$screen.'" is not accepted. '.$problem);
+            } else {
+                $screenSize = $screen;
+            }
+        }
+
         // Department (assets only).
         $departmentText = trim($cells['department'] ?? '');
         $departmentId = null;
@@ -868,6 +884,7 @@ class AssetImportService
         if ($isAssets) {
             $payload += [
                 'department_id' => $departmentId,
+                'screen_size_inches' => $screenSize,
                 'tag_no' => $tag !== '' ? $tag : null,
                 'actual_location' => $actualLocation !== '' ? $actualLocation : null,
                 'purchased_at' => $purchased,

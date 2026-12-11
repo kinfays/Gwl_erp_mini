@@ -237,19 +237,25 @@ class AssetAssignmentService
             throw ValidationException::withMessages([self::PERSON_KEY => 'A general-use device is shared and has no holder.']);
         }
 
+        if ($problem = $this->holderProblem($user, $employeeId)) {
+            throw ValidationException::withMessages([self::PERSON_KEY => $problem]);
+        }
+    }
+
+    /**
+     * Why $user may not give a device to this person, or null when they may. Asked without writing anything by a caller
+     * that must carry on either way (a monitor following its computer's holder).
+     */
+    public function holderProblem(User $user, int $employeeId): ?string
+    {
         $employee = Employee::query()->find($employeeId);
 
-        if (! $employee) {
-            throw ValidationException::withMessages([self::PERSON_KEY => 'The selected person could not be found.']);
-        }
-
-        if (! $employee->is_active) {
-            throw ValidationException::withMessages([self::PERSON_KEY => 'This person is no longer active and cannot be given a device.']);
-        }
-
-        if ($user->isScopedIct() && (int) $employee->region_id !== $this->regionOf($user)) {
-            throw ValidationException::withMessages([self::PERSON_KEY => 'This person is outside your region.']);
-        }
+        return match (true) {
+            ! $employee => 'The selected person could not be found.',
+            ! $employee->is_active => 'This person is no longer active and cannot be given a device.',
+            $user->isScopedIct() && (int) $employee->region_id !== $this->regionOf($user) => 'This person is outside your region.',
+            default => null,
+        };
     }
 
     protected function requireHolder(IctAsset $asset, int $newEmployeeId): int

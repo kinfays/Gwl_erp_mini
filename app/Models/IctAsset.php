@@ -74,6 +74,27 @@ class IctAsset extends Model
      */
     public const GENERAL_USE_BY_DEFAULT_TYPES = ['CM'];
 
+    /**
+     * A screen on its own. It can be connected to a computer (host_asset_id, written only by MonitorLinkService), and
+     * while it is it follows that computer's location and holder. It is deliberately in none of the personally-assigned,
+     * UPS, processor or rack type lists.
+     */
+    public const MONITOR_TYPE = 'MON';
+
+    /** The computers a monitor can be connected to: desktops and all-in-ones. */
+    public const MONITOR_HOST_TYPES = ['PC', 'AIO'];
+
+    /** The statuses a computer must be in for a monitor to be NEWLY connected to it. */
+    public const MONITOR_CONNECTABLE_STATUSES = [self::STATUS_ACTIVE, self::STATUS_IN_REPAIR];
+
+    /** A computer that becomes one of these releases its monitors (In Repair and Lost keep them). */
+    public const MONITOR_RELEASING_STATUSES = [self::STATUS_DAMAGED, self::STATUS_RETIRED];
+
+    /** The screen size of a monitor, in inches, at most one decimal place. */
+    public const SCREEN_SIZE_MIN = 10;
+
+    public const SCREEN_SIZE_MAX = 100;
+
     public const DEVICE_CATEGORY_ASSET = 'asset';
     public const DEVICE_CATEGORY_PHONE = 'phone';
     public const DEVICE_CATEGORY_NETWORK = 'network';
@@ -102,6 +123,8 @@ class IctAsset extends Model
             'TPR' => 'Thermal Printer',
             // Shared counter equipment (cash counting): general use by default, so not in PERSONALLY_ASSIGNED_TYPES.
             'CM' => 'Counting Machine',
+            // A screen of its own (see MONITOR_TYPE): connected to a desktop or all-in-one, or spare.
+            'MON' => 'Monitor',
         ],
         self::DEVICE_CATEGORY_PHONE => [
             'POS' => 'POS Terminal',
@@ -164,9 +187,13 @@ class IctAsset extends Model
         'rack_id',
         'rack_unit',
         'rack_unit_span',
+        'screen_size_inches',
+        // host_asset_id is deliberately NOT fillable: only MonitorLinkService writes it.
     ];
 
     protected $casts = [
+        'host_asset_id' => 'integer',
+        'screen_size_inches' => 'decimal:1',
         'rack_id' => 'integer',
         'rack_unit' => 'integer',
         'rack_unit_span' => 'integer',
@@ -261,6 +288,72 @@ class IctAsset extends Model
         return $category !== null
             && isset(self::ASSET_TYPES[$category][$assetType])
             && in_array($assetType, self::RACK_ASSET_TYPES, true);
+    }
+
+    public static function isMonitorType(?string $assetType): bool
+    {
+        return $assetType === self::MONITOR_TYPE;
+    }
+
+    /** Whether a monitor can be connected to a device of this type (a desktop or an all-in-one). */
+    public static function isMonitorHostType(?string $assetType): bool
+    {
+        return in_array($assetType, self::MONITOR_HOST_TYPES, true);
+    }
+
+    /**
+     * Why this is not an acceptable screen size, or null when it is (a blank is acceptable: the size is optional). THE one
+     * rule: the form, AssetRecordService and the upload all ask this.
+     */
+    public static function screenSizeProblem(mixed $value): ?string
+    {
+        $text = trim((string) $value);
+
+        if ($text === '') {
+            return null;
+        }
+
+        $valid = preg_match('/^\d{1,3}(\.\d)?0*$/', $text) === 1
+            && (float) $text >= self::SCREEN_SIZE_MIN
+            && (float) $text <= self::SCREEN_SIZE_MAX;
+
+        return $valid ? null : 'Enter a screen size from '.self::SCREEN_SIZE_MIN.' to '.self::SCREEN_SIZE_MAX.' inches, with at most one decimal place (for example 23.8).';
+    }
+
+    /** "24" or "23.8", '' when there is none: how a screen size is shown and exported. */
+    public static function formatScreenSize(mixed $value): string
+    {
+        return $value === null || $value === '' ? '' : (string) preg_replace('/\.0+$/', '', number_format((float) $value, 1, '.', ''));
+    }
+
+    /** The computer a monitor is connected to, if any. */
+    public function host(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'host_asset_id');
+    }
+
+    /** The monitors connected to this computer. */
+    public function monitors(): HasMany
+    {
+        return $this->hasMany(self::class, 'host_asset_id')->orderBy('asset_name');
+    }
+
+    /**
+     * THE definition of a spare monitor, free to be connected: Active, connected to nothing, held by nobody and not
+     * general use. The dashboard card, the list filter, the export and the "connect a monitor" picker all use this.
+     */
+    public function scopeSpareMonitors(Builder $query): Builder
+    {
+        $model = $query->getModel();
+
+        return $query
+            ->where($model->qualifyColumn('asset_type'), self::MONITOR_TYPE)
+            ->where($model->qualifyColumn('status'), self::STATUS_ACTIVE)
+            ->whereNull($model->qualifyColumn('host_asset_id'))
+            ->whereNull($model->qualifyColumn('assigned_to_employee_id'))
+            ->where(fn (Builder $inner) => $inner
+                ->where($model->qualifyColumn('is_general_use'), false)
+                ->orWhereNull($model->qualifyColumn('is_general_use')));
     }
 
     /** Whether a device of this category and type is one whose processor is recorded. */

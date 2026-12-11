@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Assets;
 
+use App\Livewire\Assets\Concerns\AnnouncesMonitorOutcome;
 use App\Livewire\Assets\Concerns\AsksAssignmentChangeReason;
 use App\Livewire\Assets\Concerns\CreatesModelInline;
 use App\Livewire\Assets\Concerns\DeletesAssets;
@@ -9,6 +10,7 @@ use App\Livewire\Assets\Concerns\ExportsAssetLists;
 use App\Livewire\Assets\Concerns\FiltersByAnalytics;
 use App\Livewire\Assets\Concerns\FiltersByAssetTypes;
 use App\Livewire\Assets\Concerns\FiltersByLocationAndModel;
+use App\Livewire\Assets\Concerns\HandlesMonitorLink;
 use App\Livewire\Assets\Concerns\HandlesRackPlacement;
 use App\Livewire\Assets\Concerns\NamesDeviceFields;
 use App\Livewire\Assets\Concerns\PrefillsLocationFromAssignee;
@@ -34,6 +36,7 @@ use Livewire\WithPagination;
 
 class AssetsList extends Component
 {
+    use AnnouncesMonitorOutcome;
     use AsksAssignmentChangeReason;
     use CreatesModelInline;
     use DeletesAssets;
@@ -42,6 +45,7 @@ class AssetsList extends Component
     use FiltersByAnalytics;
     use FiltersByAssetTypes;
     use FiltersByLocationAndModel;
+    use HandlesMonitorLink;
     use HandlesRackPlacement;
     use NamesDeviceFields;
     use HasSelectableColumns;
@@ -62,6 +66,14 @@ class AssetsList extends Component
     /** ?ups= has_ups | no_ups | spoiled (AssetDashboardService::UPS_FILTERS); anything else means all. */
     #[Url(as: 'ups', except: '')]
     public string $ups = '';
+
+    /** ?monitors= connected | spare (AssetListQuery::MONITOR_FILTERS); anything else means all. */
+    #[Url(as: 'monitors', except: '')]
+    public string $monitors = '';
+
+    /** ?screen= a monitor's screen size in inches ("23.8"); anything that is not a size means all. */
+    #[Url(as: 'screen', except: '')]
+    public string $screen = '';
 
     public int $perPage = 15;
 
@@ -89,6 +101,8 @@ class AssetsList extends Component
         'ups_status' => '',
         'ups_notes' => '',
         'cpu_name' => '',
+        'host_asset_id' => null,
+        'screen_size_inches' => '',
         'rack_id' => null,
         'rack_unit' => null,
         'rack_unit_span' => 1,
@@ -112,7 +126,7 @@ class AssetsList extends Component
 
     public function updating($name): void
     {
-        if (in_array($name, ['search', 'status', 'assetType', 'ups', 'perPage', ...$this->locationModelFilterProperties(), ...$this->analyticsFilterProperties()], true)) {
+        if (in_array($name, ['search', 'status', 'assetType', 'ups', 'monitors', 'screen', 'perPage', ...$this->locationModelFilterProperties(), ...$this->analyticsFilterProperties()], true)) {
             $this->resetPage();
         }
     }
@@ -166,6 +180,7 @@ class AssetsList extends Component
             'ups_status' => (string) $asset->ups_status,
             'ups_notes' => (string) $asset->ups_notes,
             'cpu_name' => (string) $asset->cpu_name,
+            ...$this->monitorFormValues($asset),
             ...$this->rackFormValues($asset),
             'assigned_to_employee_id' => $asset->assigned_to_employee_id,
             'is_general_use' => (bool) $asset->is_general_use,
@@ -187,7 +202,7 @@ class AssetsList extends Component
             ->find($assetId);
 
         return $asset
-            ? $asset->transfers()->with(['fromEmployee', 'toEmployee', 'fromDistrict', 'toDistrict', 'relatedAsset'])->limit(50)->get()
+            ? $asset->transfers()->with(['asset', 'fromEmployee', 'toEmployee', 'fromDistrict', 'toDistrict', 'relatedAsset'])->limit(50)->get()
             : collect();
     }
 
@@ -227,6 +242,12 @@ class AssetsList extends Component
         $validated['region_id'] = $regionId;
         $validated = $this->rackPayload($validated);
 
+        $existing = $this->editingAssetId
+            ? $this->scopeAssetsForActor(IctAsset::query())->where('device_category', self::CATEGORY)->findOrFail($this->editingAssetId)
+            : null;
+
+        $validated = $this->monitorPayload($validated, $existing);
+
         if (! $confirmedNoAssignee && $this->lacksNeededAssignee($validated)) {
             $this->confirmNoAssignee = true;
 
@@ -235,13 +256,11 @@ class AssetsList extends Component
 
         $this->confirmNoAssignee = false;
 
-        $existing = $this->editingAssetId
-            ? $this->scopeAssetsForActor(IctAsset::query())->where('device_category', self::CATEGORY)->findOrFail($this->editingAssetId)
-            : null;
-
-        app(AssetRecordService::class)->save($validated, self::CATEGORY, $existing, $this->assignmentChangeAnswer());
+        $records = app(AssetRecordService::class);
+        $records->save($validated, self::CATEGORY, $existing, $this->assignmentChangeAnswer());
 
         $this->dispatch('toast', type: 'success', message: $existing ? 'Asset updated successfully.' : 'Asset created successfully.');
+        $this->announceMonitorOutcome($records->monitorOutcome());
         $this->closeForm();
     }
 
@@ -255,6 +274,9 @@ class AssetsList extends Component
 
     protected function rules(): array
     {
+        // A connected monitor takes its department and location from the computer, so the form does not ask for them.
+        $followsComputer = $this->formMonitorConnected();
+
         return [
             'form.asset_name' => ['required', 'string', 'max:255', new UniqueAssetName($this->editingAssetId)],
             'form.serial_number' => [
@@ -275,14 +297,15 @@ class AssetsList extends Component
             ],
             'form.ups_notes' => ['nullable', 'string', 'max:1000'],
             'form.cpu_name' => ['nullable', 'string', 'max:255'],
+            ...$this->monitorFormRules(),
             ...$this->rackFormRules(),
             'form.is_general_use' => ['boolean'],
             // A general-use asset has no holder: any assignee sent is ignored (and cleared by AssetRecordService).
             // Optional: nobody assigned only raises the warning in save().
             'form.assigned_to_employee_id' => ['nullable', 'integer', 'exists:employees,id'],
-            'form.department_id' => ['required', 'integer', 'exists:departments,id'],
+            'form.department_id' => [$followsComputer ? 'nullable' : 'required', 'integer', 'exists:departments,id'],
             'form.tag_no' => ['nullable', 'string', 'max:100'],
-            'form.district_id' => ['required', 'integer', $this->actorRegionDistrictRule()],
+            'form.district_id' => $followsComputer ? ['nullable'] : ['required', 'integer', $this->actorRegionDistrictRule()],
             'form.actual_location' => ['nullable', 'string', 'max:255'],
             'form.purchased_at' => ['nullable', 'date'],
             'form.notes' => ['nullable', 'string'],
@@ -312,6 +335,8 @@ class AssetsList extends Component
             'form.department_id' => 'department',
             'form.tag_no' => 'asset tag',
             'form.cpu_name' => 'processor',
+            'form.host_asset_id' => 'connected computer',
+            'form.screen_size_inches' => 'screen size',
             'form.has_ups' => 'on a UPS',
             'form.ups_status' => 'UPS condition',
             'form.ups_notes' => 'UPS notes',
@@ -365,6 +390,7 @@ class AssetsList extends Component
         }
 
         $this->clearRackFieldsUnlessSupported();
+        $this->clearMonitorFieldsUnlessMonitor();
     }
 
     protected function columnManifest(): array
@@ -381,8 +407,26 @@ class AssetsList extends Component
             'type' => $this->assetType,
             ...$this->locationModelFilterValues(),
             'ups' => $this->ups,
+            'monitors' => $this->monitors,
+            'screen' => $this->screen,
             ...$this->analyticsFilterValues(),
         ];
+    }
+
+    /** The screen sizes the filter offers: those recorded on monitors the actor can see. @return list<string> */
+    protected function viewableScreenSizes(): array
+    {
+        return $this->scopeAssetsForViewing(IctAsset::query())
+            ->where('device_category', self::CATEGORY)
+            ->where('asset_type', IctAsset::MONITOR_TYPE)
+            ->whereNotNull('screen_size_inches')
+            ->distinct()
+            ->orderBy('screen_size_inches')
+            ->pluck('screen_size_inches')
+            ->map(fn ($size) => IctAsset::formatScreenSize($size))
+            ->unique()
+            ->values()
+            ->all();
     }
 
     protected function authorizeAction(string $permission): void
@@ -410,6 +454,7 @@ class AssetsList extends Component
             'ups_status' => '',
             'ups_notes' => '',
             'cpu_name' => '',
+            ...$this->monitorFormValues(),
             ...$this->rackFormValues(),
             'assigned_to_employee_id' => null,
             'is_general_use' => false,
@@ -426,7 +471,7 @@ class AssetsList extends Component
     public function render()
     {
         $assets = $this->scopeAssetsForViewing(
-            IctAsset::query()->with(['assetModel.manufacturer', 'assignedTo', 'department', 'district', 'region'])
+            IctAsset::query()->with(['assetModel.manufacturer', 'assignedTo', 'department', 'district', 'region', 'host'])
         )
             ->tap(fn ($query) => app(AssetListQuery::class)->assets($query, self::CATEGORY, $this->listFilters()))
             ->latest()
@@ -451,6 +496,9 @@ class AssetsList extends Component
             'formSupportsUps' => $this->formSupportsUps(),
             'formSupportsProcessor' => $this->formSupportsProcessor(),
             ...$this->rackViewData(),
+            ...$this->monitorViewData(),
+            'monitorFilters' => AssetListQuery::MONITOR_FILTERS,
+            'screenSizes' => $this->viewableScreenSizes(),
             ...$this->assignmentChangeViewData(),
             ...$this->columnViewData(),
             ...$this->exportViewData('assets.export_inventory'),

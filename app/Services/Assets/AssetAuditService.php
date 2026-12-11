@@ -85,8 +85,9 @@ class AssetAuditService
 
     /**
      * @param array{status?: ?string, assigned_to_employee_id?: int|string|null, district_id?: int|string|null, location?: ?string} $actual
+     * @return MonitorOutcome what marking a device Damaged did to monitors (empty for any other result)
      */
-    public function recordResult(IctAssetAuditLine $line, string $result, array $actual, ?string $reason, int $verifiedByUserId): void
+    public function recordResult(IctAssetAuditLine $line, string $result, array $actual, ?string $reason, int $verifiedByUserId): MonitorOutcome
     {
         if (! in_array($result, IctAssetAuditLine::RESULTS, true)) {
             throw ValidationException::withMessages(['result' => 'Result must be matched, mismatch, not found or damaged.']);
@@ -126,7 +127,9 @@ class AssetAuditService
             $actual['district_id'] = null;
         }
 
-        DB::transaction(function () use ($line, $result, $status, $actual, $reason, $matched, $damaged, $verifiedByUserId) {
+        $outcome = new MonitorOutcome;
+
+        DB::transaction(function () use ($line, $result, $status, $actual, $reason, $matched, $damaged, $verifiedByUserId, &$outcome) {
             $line->forceFill([
                 'result' => $result,
                 // Matched means actual = expected by definition, so any actual input is discarded.
@@ -140,9 +143,11 @@ class AssetAuditService
             ])->save();
 
             if ($damaged) {
-                $this->markAssetDamaged($line, $reason);
+                $outcome = $this->markAssetDamaged($line, $reason);
             }
         });
+
+        return $outcome;
     }
 
     /**
@@ -152,12 +157,12 @@ class AssetAuditService
      * applied mismatch correction, so the asset cannot be left Damaged by a result that was later changed. An asset that
      * is already Damaged is left alone and the line stays editable. Callers check the actor may change this asset's region.
      */
-    protected function markAssetDamaged(IctAssetAuditLine $line, ?string $reason): void
+    protected function markAssetDamaged(IctAssetAuditLine $line, ?string $reason): MonitorOutcome
     {
-        $asset = IctAsset::query()->lockForUpdate()->findOrFail($line->ict_asset_id);
+        $asset = $this->assetRecords->lockForSave((int) $line->ict_asset_id);
 
         if ($asset->status === IctAsset::STATUS_DAMAGED) {
-            return;
+            return new MonitorOutcome;
         }
 
         $this->assetRecords->save([
@@ -166,6 +171,8 @@ class AssetAuditService
         ], $asset->device_category, $asset);
 
         $line->forceFill(['correction_applied' => true])->save();
+
+        return $this->assetRecords->monitorOutcome();
     }
 
     /**
@@ -173,7 +180,7 @@ class AssetAuditService
      * snapshot and the ict_asset_transfers rows. Status is only touched when one was recorded; assignee and district
      * are taken as found (blank = none).
      */
-    public function applyCorrection(IctAssetAuditLine $line, int $actorUserId): void
+    public function applyCorrection(IctAssetAuditLine $line, int $actorUserId): MonitorOutcome
     {
         $line->refresh();
 
@@ -185,8 +192,8 @@ class AssetAuditService
             throw ValidationException::withMessages(['result' => 'This correction was already applied.']);
         }
 
-        DB::transaction(function () use ($line) {
-            $asset = IctAsset::query()->lockForUpdate()->findOrFail($line->ict_asset_id);
+        return DB::transaction(function () use ($line) {
+            $asset = $this->assetRecords->lockForSave((int) $line->ict_asset_id);
 
             $data = [
                 'assigned_to_employee_id' => $line->actual_assigned_to_employee_id,
@@ -203,6 +210,8 @@ class AssetAuditService
             $this->assetRecords->save($data, $asset->device_category, $asset, AssetAssignmentService::KIND_REASSIGNED);
 
             $line->forceFill(['correction_applied' => true])->save();
+
+            return $this->assetRecords->monitorOutcome();
         });
     }
 

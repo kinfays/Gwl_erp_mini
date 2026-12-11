@@ -34,6 +34,8 @@ abstract class AssetListExportController extends Controller
         'status' => 'status',
         'type' => 'type',
         'ups' => 'ups',
+        'monitors' => 'monitors',
+        'screen' => 'screen',
         'age_min' => 'age_min',
         'age_max' => 'age_max',
         'age' => 'age',

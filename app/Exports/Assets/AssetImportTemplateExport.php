@@ -75,6 +75,7 @@ class AssetImportTemplateExport implements Export, WithMultipleSheets
             ['Asset Type', 'Yes', 'One of: '.$types.'.'],
             ['Manufacturer', 'Yes', 'As listed under Settings > Manufacturers. A manufacturer that does not exist is an error: add it first.'],
             ['Model', 'Yes', 'As listed under Settings > Models for that manufacturer and asset type. A model that does not exist is an error: add it first.'],
+            ['Screen Size (inches)', 'No', 'For a Monitor only: 10 to 100, with one decimal place at most (for example 23.8). Leave it empty for other types. Monitors are connected to computers in the system, not in this file.'],
             ['Serial Number', 'Yes', 'Must be unique.'],
             ['Asset Tag', 'No', 'For example GWCL/FOE/YEAR/NUMBER. A tag already used by another asset only gives a warning.'],
             ['Department', 'Yes', 'The department name, exactly as it is in the system.'],
